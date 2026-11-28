@@ -178,7 +178,12 @@ public sealed partial class ExistingAppDistribution(IProcessRunner runner, strin
             if (request.InstallerSha1 is not null) problems.Add("A test build's package stays unsigned: a Developer ID Installer signature around an ad-hoc app cannot be notarized.");
         }
         else if (request.IdentitySha1 is null)
-            problems.Add("Choose a Developer ID Application identity (or make an ad-hoc test build, which must not be distributed).");
+            problems.Add(!inventory.OfKind(AppleCertificateKind.DeveloperIdApplication).Any()
+                ? "Not started: this Mac has no usable Developer ID Application identity in its keychain search list, so there is nothing to sign with. " +
+                  "Nothing was signed or sent to Apple. An Apple Development or Apple Distribution certificate cannot be used instead. " +
+                  "The Signing diagnosis on this page (or --mac-sign-existing --check-setup) says whether the certificate is absent, lacks its private key, " +
+                  "is expired or untrusted, or the keychain could not be read. (An ad-hoc test build needs no certificate, but must not be distributed.)"
+                : "Not started: choose a Developer ID Application identity (or make an ad-hoc test build, which must not be distributed).");
         else if (inventory.Find(request.IdentitySha1) is not { } id)
             problems.Add($"The identity {request.IdentitySha1} is not in the keychain. " + MacDistributionCatalog.CertificatesHelp);
         else if (id.Kind != AppleCertificateKind.DeveloperIdApplication)
@@ -303,6 +308,14 @@ public sealed partial class ExistingAppDistribution(IProcessRunner runner, strin
             return Done();
         }
         var test = request.AdHocTest;
+        // Notary credentials are checked before anything is copied or signed: a missing or rejected keychain profile stops
+        // here, with the setup command, instead of after signing. Separate from app signing; no App Store Connect record needed.
+        if (!test && request.NotaryKeychainProfile is { } notaryProfile)
+        {
+            var (state, detail) = await NotaryProfileCheck.RunAsync(runner, notaryProfile, ct).ConfigureAwait(false);
+            if (state != NotaryProfileState.Works) { Add("Notary credentials", VerificationStatus.Failed, "Not started: " + detail); return Done(); }
+            Add("Notary credentials", VerificationStatus.Passed, detail);
+        }
         var identity = test ? "-" : plan.Identity!.Sha1;
         var plog = new Log(log);
         var signer = new MacCodeSigner(runner, codesign);

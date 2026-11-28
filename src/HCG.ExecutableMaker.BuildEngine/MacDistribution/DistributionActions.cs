@@ -352,12 +352,7 @@ public sealed class AppleCredentialsService(IProcessRunner runner)
     public async Task<(bool Ok, string Detail)> CheckNotaryProfileAsync(string profile, CancellationToken ct)
     {
         if (!OperatingSystem.IsMacOS()) return (false, "Checking notarization credentials requires macOS.");
-        var (r, o, e) = await runner.CaptureAsync(new ProcessSpec
-        {
-            Executable = "/usr/bin/xcrun", Arguments = ["notarytool", "history", "--keychain-profile", profile, "--output-format", "json"], Timeout = TimeSpan.FromMinutes(2),
-        }, ct).ConfigureAwait(false);
-        return r.Succeeded
-            ? (true, $"The keychain profile \"{profile}\" works (Apple's notary service answered).")
-            : (false, $"The keychain profile \"{profile}\" did not work: {MacCodeSigner.LastLines(e + o, 2)} Store it again with the command shown.");
+        var (state, detail) = await NotaryProfileCheck.RunAsync(runner, profile, ct).ConfigureAwait(false);
+        return (state == NotaryProfileState.Works, detail);
     }
 }

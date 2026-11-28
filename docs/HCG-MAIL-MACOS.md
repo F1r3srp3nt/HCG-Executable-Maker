@@ -34,6 +34,37 @@ The table states what exists in the code.
 **Not done by Maker:** creating certificates, exporting private keys, storing notary passwords or App Store Connect
 keys, approving or publishing in HCG Store, and making the macOS release current.
 
+## Developer ID setup for distribution through HCG Store
+
+HCG Mail for macOS goes out through HCG Store, outside the Mac App Store. That needs **Developer ID**, not App Store Connect:
+HCG Mail has no App Store Connect app record, and none is needed for signing or notarization.
+
+| What | Needed for | How |
+|---|---|---|
+| Apple Developer Program membership (paid) | Developer ID certificates and notarization | The team HCG Mail is published under. |
+| **Developer ID Application** certificate **with its private key** on this Mac | Signing the app (required) | Xcode › Settings › Accounts › (team) › Manage Certificates › + › *Developer ID Application*. Xcode puts the private key in your login keychain. Or developer.apple.com › Certificates › + › *Developer ID Application* with a certificate signing request made on this Mac. Apple: **Account Holder** role required; up to five per team. |
+| Developer ID Installer certificate | Only a **signed .pkg** | Same place, *Developer ID Installer*. Not needed for the ZIP or DMG; leave *Also make an installer package* off at first. |
+| A notarytool keychain profile | Notarizing and stapling | Once, in Terminal: `xcrun notarytool store-credentials "Hakmi Capital Group" --apple-id "<Apple ID>" --team-id "<TEAM ID>"` (it asks for an app-specific password from account.apple.com › Sign-In and Security). Or an App Store Connect API key: `--key AuthKey_<ID>.p8 --key-id <ID> --issuer <issuer ID>`. The secret stays in the keychain. |
+
+Your **Apple Development** certificate cannot be used instead. It signs builds for your own registered devices; Gatekeeper on other Macs rejects them and the notary service does not accept them. Apple Distribution is for the App Store.
+
+**Check before signing.** *Sign an existing app* now shows a **Signing diagnosis** instead of an empty dropdown, and the same check runs from Terminal without starting anything:
+
+```
+HCGExecutableMaker --mac-sign-existing --check-setup --notary-profile "Hakmi Capital Group"        # add --pkg if you want a signed .pkg
+```
+
+It reads `security list-keychains`, `security find-identity` (with and without `-v`) and `security find-certificate -c "Developer ID"`. It creates, revokes or exports nothing. It tells apart:
+
+- **not on this Mac**: no certificate at all;
+- **certificate found, private key missing**: made on another Mac; export it there as a .p12 with its key and import it here, or create a new one here;
+- **expired**, **revoked**, **not trusted** (CSSMERR_TP_NOT_TRUSTED: usually Apple's "Developer ID - G2" intermediate is missing from apple.com/certificateauthority, or its trust setting was changed);
+- **keychain unreadable**, and keychains that exist but are not in the search list.
+
+The notary profile is checked with `xcrun notarytool history` (no upload, no App Store Connect record): not stored, credentials rejected, agreement missing (the Account Holder must accept it at developer.apple.com/account) or Apple unreachable. A signing run that notarizes does this check first and stops before anything is copied or signed if it fails.
+
+Order for HCG Mail: create the Developer ID Application certificate (as Account Holder) → store the notary profile → `--check-setup` says *Ready* → *Sign an existing app* with *Notarize and staple now*, ZIP (and optionally DMG), no .pkg → Ship to Store (private draft; approval stays manual in HCG Store).
+
 ## Order for the first HCG Mail macOS release
 
 1. **Get the qualified build:** download HCG Mail's CI signing input (unsigned, `osx-arm64`, single file). Unzip the

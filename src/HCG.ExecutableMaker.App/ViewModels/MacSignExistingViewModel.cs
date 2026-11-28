@@ -13,6 +13,12 @@ namespace HCG.ExecutableMaker.App.ViewModels;
 /// <summary>One reported step of Sign an existing app.</summary>
 public sealed record ExistingAppStepItem(string Name, StatusTag Status, string Detail);
 
+/// <summary>One line of the Developer ID signing diagnosis (what is on this Mac, why it can or cannot sign, what to do).</summary>
+public sealed record SigningDiagnosisRow(string Title, string Detail, string? Remedy, StatusTag Status)
+{
+    public bool HasRemedy => Remedy is not null;
+}
+
 /// <summary>A project whose saved signing route (Signing &amp; Security › Project signing) can fill in the identities.</summary>
 public sealed record SavedRouteChoice(ProjectRecord? Project, string Label)
 {
@@ -61,6 +67,11 @@ public sealed partial class MacSignExistingViewModel(
     [ObservableProperty] private SavedRouteChoice? _selectedSavedRoute;
     [ObservableProperty] private string _savedRouteNote = "";
     [ObservableProperty] private string _inventoryNote = "";
+    /// <summary>Why Developer ID identities are or are not usable (instead of an empty dropdown).</summary>
+    public ObservableCollection<SigningDiagnosisRow> Diagnosis { get; } = [];
+    [ObservableProperty] private bool _hasDiagnosis;
+    [ObservableProperty] private bool _noApplicationIdentity;
+    [ObservableProperty] private string _diagnosisEvidence = "";
 
     // ---------- 3. Entitlements ----------
     [ObservableProperty] private string _entitlementsFile = "";
@@ -76,6 +87,9 @@ public sealed partial class MacSignExistingViewModel(
     [ObservableProperty] private bool _notarize;
     [ObservableProperty] private string _notaryProfile = "";
     [ObservableProperty] private string _notaryNote = "";
+    [ObservableProperty] private string _notaryCheckResult = "";
+    [ObservableProperty] private string _notaryCheckTone = "neutral";
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(CheckNotaryProfileCommand))] private bool _isCheckingNotary;
     [ObservableProperty] private string _releaseVersion = "";
     [ObservableProperty] private string _buildNumber = "";
     [ObservableProperty] private string _sourceRepository = "";
@@ -135,6 +149,7 @@ public sealed partial class MacSignExistingViewModel(
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { _inventory = new MacSigningInventory { Problem = ex.Message }; InventoryNote = "Could not read signing identities: " + ex.Message; }
         }
+        await DiagnoseAsync();
         var keepApp = SelectedIdentity?.Sha1;
         var keepInstaller = SelectedInstaller?.Sha1;
         Identities.Clear();
@@ -145,6 +160,66 @@ public sealed partial class MacSignExistingViewModel(
         SelectedIdentity = Identities.FirstOrDefault(i => i.Sha1 == keepApp) ?? Identities.FirstOrDefault();
         SelectedInstaller = InstallerIdentities.FirstOrDefault(i => i.Sha1 == keepInstaller) ?? InstallerIdentities.Skip(1).FirstOrDefault() ?? InstallerIdentities[0];
         UpdatePlan();
+    }
+
+    /// <summary>
+    /// Reads why Developer ID identities are or are not usable: absent, certificate without its private key, expired,
+    /// untrusted, revoked, keychain unreadable, or present but not recognised. Read-only (nothing is created or changed).
+    /// </summary>
+    private async Task DiagnoseAsync()
+    {
+        Diagnosis.Clear();
+        DiagnosisEvidence = "";
+        if (!IsMac) { HasDiagnosis = false; NoApplicationIdentity = false; return; }
+        try
+        {
+            var d = await DeveloperIdDiagnostics.ReadAsync(runner, MakePkg, CancellationToken.None);
+            foreach (var f in new[] { d.Application, d.Installer })
+                Diagnosis.Add(new SigningDiagnosisRow(f.Title, f.Detail, f.Remedy, f.State switch
+                {
+                    DeveloperIdState.Available => new StatusTag("Ready", "success"),
+                    DeveloperIdState.NotNeeded => new StatusTag("Not needed", "neutral"),
+                    DeveloperIdState.NotPresent => new StatusTag("Not on this Mac", "warning"),
+                    DeveloperIdState.CertificateWithoutPrivateKey => new StatusTag("Private key missing", "error"),
+                    DeveloperIdState.Expired => new StatusTag("Expired", "error"),
+                    DeveloperIdState.NotTrusted => new StatusTag("Not trusted", "error"),
+                    DeveloperIdState.Revoked => new StatusTag("Revoked", "error"),
+                    DeveloperIdState.KeychainUnavailable => new StatusTag("Keychain unreadable", "error"),
+                    _ => new StatusTag("Not valid", "error"),
+                }));
+            foreach (var o in d.OtherIdentities) Diagnosis.Add(new SigningDiagnosisRow("Not a substitute", o, null, new StatusTag("Other certificate", "neutral")));
+            foreach (var k in d.Keychains.Where(k => k.Problem is not null || !k.Searched))
+                Diagnosis.Add(new SigningDiagnosisRow("Keychain " + Path.GetFileName(k.Path), k.Problem ?? "Not in the keychain search list: identities in it are not offered. Add it in Keychain Access if it holds your Developer ID identity.",
+                    null, new StatusTag(k.Problem is null ? "Not searched" : "Problem", k.Problem is null ? "neutral" : "warning")));
+            DiagnosisEvidence = d.Evidence.Count == 0 ? "security find-identity lists no identities in the searched keychains." : "Seen by security: " + string.Join(" · ", d.Evidence);
+            NoApplicationIdentity = !d.ApplicationReady;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Diagnosis.Add(new SigningDiagnosisRow("Diagnosis unavailable", ex.Message, null, new StatusTag("Unknown", "warning")));
+            NoApplicationIdentity = true;
+        }
+        HasDiagnosis = Diagnosis.Count > 0;
+    }
+
+    private bool CanCheckNotary() => !IsCheckingNotary && IsMac;
+
+    /// <summary>Checks the keychain profile with Apple's notary service (notarytool history): no upload, no App Store Connect record.</summary>
+    [RelayCommand(CanExecute = nameof(CanCheckNotary))]
+    private async Task CheckNotaryProfileAsync()
+    {
+        var profile = NotaryProfile.Trim();
+        if (profile.Length == 0) { NotaryCheckResult = "Enter the keychain profile name first. " + NotaryProfileCheck.SetupHelp("HCG-Notary"); NotaryCheckTone = "warning"; return; }
+        IsCheckingNotary = true;
+        NotaryCheckResult = $"Asking Apple's notary service about \"{profile}\"…";
+        NotaryCheckTone = "neutral";
+        try
+        {
+            var (state, detail) = await NotaryProfileCheck.RunAsync(runner, profile, CancellationToken.None);
+            NotaryCheckResult = detail;
+            NotaryCheckTone = state == NotaryProfileState.Works ? "success" : "error";
+        }
+        finally { IsCheckingNotary = false; }
     }
 
     partial void OnAppPathChanged(string value)
@@ -167,11 +242,11 @@ public sealed partial class MacSignExistingViewModel(
     partial void OnSelectedModeChanged(Choice<bool>? value) { OnPropertyChanged(nameof(IsTest)); if (IsTest) Notarize = false; UpdatePlan(); }
     partial void OnSelectedIdentityChanged(IdentityChoice? value) => UpdatePlan();
     partial void OnSelectedInstallerChanged(IdentityChoice? value) => UpdatePlan();
-    partial void OnMakePkgChanged(bool value) => UpdatePlan();
+    partial void OnMakePkgChanged(bool value) { UpdatePlan(); _ = DiagnoseAsync(); }
     partial void OnMakeDmgChanged(bool value) => UpdatePlan();
     partial void OnInputChecksumsChanged(string value) => UpdatePlan();
     partial void OnNotarizeChanged(bool value) => UpdatePlan();
-    partial void OnNotaryProfileChanged(string value) => UpdatePlan();
+    partial void OnNotaryProfileChanged(string value) { NotaryCheckResult = ""; UpdatePlan(); }
     partial void OnReleaseVersionChanged(string value) => UpdatePlan();
     partial void OnOutputDirectoryChanged(string value) => UpdatePlan();
     partial void OnEntitlementsConfirmedChanged(bool value) => UpdatePlan();

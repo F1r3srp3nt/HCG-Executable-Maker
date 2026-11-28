@@ -59,7 +59,26 @@
             <ComboBox ItemsSource="{Binding SavedRoutes}" SelectedItem="{Binding SelectedSavedRoute}" HorizontalAlignment="Stretch" />
             <TextBlock Classes="muted" FontSize="12" Text="{Binding SavedRouteNote}" TextWrapping="Wrap" />
             <TextBlock Classes="formlabel" Text="DEVELOPER ID APPLICATION CERTIFICATE (KEYCHAIN; THE PRIVATE KEY NEVER LEAVES IT)" />
-            <ComboBox ItemsSource="{Binding Identities}" SelectedItem="{Binding SelectedIdentity}" HorizontalAlignment="Stretch" />
+            <ComboBox ItemsSource="{Binding Identities}" SelectedItem="{Binding SelectedIdentity}" HorizontalAlignment="Stretch" IsVisible="{Binding !NoApplicationIdentity}" />
+          </StackPanel>
+          <!-- Signing diagnosis: why identities are (not) usable, instead of an empty dropdown. Read-only. -->
+          <StackPanel Spacing="6" IsVisible="{Binding HasDiagnosis}">
+            <TextBlock Classes="formlabel" Text="SIGNING DIAGNOSIS (READ-ONLY: NOTHING IS CREATED, REVOKED OR CHANGED)" />
+            <ItemsControl ItemsSource="{Binding Diagnosis}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:SigningDiagnosisRow">
+                  <Grid ColumnDefinitions="220,Auto,*" Margin="0,4">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <c:StatusChip Grid.Column="1" Status="{Binding Status}" Margin="8,0,12,0" VerticalAlignment="Top" />
+                    <StackPanel Grid.Column="2" Spacing="3">
+                      <TextBlock Classes="muted" FontSize="12.5" Text="{Binding Detail}" TextWrapping="Wrap" />
+                      <TextBlock FontSize="12.5" Text="{Binding Remedy}" TextWrapping="Wrap" IsVisible="{Binding HasRemedy}" />
+                    </StackPanel>
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <SelectableTextBlock Classes="muted mono" FontSize="11" Text="{Binding DiagnosisEvidence}" TextWrapping="Wrap" />
           </StackPanel>
         </StackPanel>
       </Border>
@@ -104,6 +123,10 @@
             <TextBlock Classes="formlabel" Text="KEYCHAIN PROFILE" VerticalAlignment="Center" Margin="0,0,10,0" />
             <TextBox Grid.Column="1" Text="{Binding NotaryProfile}" PlaceholderText="HCG-Notary" />
           </Grid>
+          <StackPanel Spacing="4" IsVisible="{Binding Notarize}">
+            <Button Classes="small" Content="Check notary profile with Apple" Command="{Binding CheckNotaryProfileCommand}" HorizontalAlignment="Left" />
+            <SelectableTextBlock Classes="muted" FontSize="12" Text="{Binding NotaryCheckResult}" TextWrapping="Wrap" />
+          </StackPanel>
           <TextBlock Classes="muted" FontSize="12" Text="{Binding NotaryNote}" TextWrapping="Wrap" />
           <UniformGrid Columns="2">
             <StackPanel Margin="0,0,6,0">

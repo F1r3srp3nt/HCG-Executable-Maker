@@ -12,6 +12,9 @@ namespace HCG.ExecutableMaker.App;
 /// [--entitlements &lt;plist&gt;] --confirm-entitlements [--pkg [--installer-identity &lt;SHA-1 or name&gt;]] [--dmg]
 /// [--notary-profile &lt;keychain profile&gt;] [--version 1.0.0-beta.2] [--build-number N] [--source-repo &lt;dir&gt;]
 /// [--provider executable-maker-local|github-actions]</c>
+/// <para><c>--mac-sign-existing --check-setup [--pkg] [--notary-profile &lt;name&gt;]</c>: only checks this Mac's setup — the
+/// Developer ID identities (and why each is or is not usable) and, with a profile, the notary credentials — and starts
+/// nothing. Exit 0 when ready, 3 when something is missing.</para>
 /// <para>
 /// The Sign an existing app page without the UI, for the same service: the input .app is copied (never changed), signed
 /// inside out, verified, optionally notarized and stapled, zipped, optionally packaged as a .pkg, and described by a
@@ -22,9 +25,32 @@ namespace HCG.ExecutableMaker.App;
 /// </summary>
 internal static class MacSignExistingCommand
 {
+    /// <summary>Signing setup only (read-only): nothing is copied, signed, packaged or sent for notarization.</summary>
+    private static int CheckSetup(bool pkg, string? notaryProfile)
+    {
+        if (!OperatingSystem.IsMacOS()) { Console.Error.WriteLine("The signing setup is checked on a Mac (security, notarytool)."); return 4; }
+        Console.WriteLine(HostInfo.BuildIdentity);
+        Console.WriteLine("Checking this Mac's signing setup. Nothing is signed, created, revoked or sent for notarization.");
+        var runner = new ProcessRunner();
+        var d = DeveloperIdDiagnostics.ReadAsync(runner, pkg, CancellationToken.None).GetAwaiter().GetResult();
+        foreach (var line in d.Lines()) Console.WriteLine(line);
+        foreach (var e in d.Evidence) Console.WriteLine("  seen: " + e);
+        var ready = d.ApplicationReady && d.Installer.State is DeveloperIdState.Available or DeveloperIdState.NotNeeded;
+        if (notaryProfile is not null)
+        {
+            var (state, detail) = NotaryProfileCheck.RunAsync(runner, notaryProfile, CancellationToken.None).GetAwaiter().GetResult();
+            Console.WriteLine($"Notary credentials: {detail}");
+            ready &= state == NotaryProfileState.Works;
+        }
+        else Console.WriteLine("Notary credentials: not checked (pass --notary-profile <name> to check them with Apple).");
+        Console.WriteLine(ready ? "Ready: signing can start." : "Not ready: see above. The pipeline has not started.");
+        return ready ? 0 : 3;
+    }
+
     public static int Run(string[] args)
     {
         string? Arg(string name) => args.SkipWhile(a => a != name).Skip(1).FirstOrDefault();
+        if (args.Contains("--check-setup")) return CheckSetup(args.Contains("--pkg"), Arg("--notary-profile"));
         var app = Arg("--app");
         var output = Arg("--out");
         var test = args.Contains("--test");

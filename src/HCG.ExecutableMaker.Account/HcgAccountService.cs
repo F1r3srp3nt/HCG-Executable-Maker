@@ -44,6 +44,8 @@ public interface ISystemBrowser
 public sealed class HcgAccountService : IDisposable
 {
     public static readonly TimeSpan SignInTimeout = TimeSpan.FromMinutes(5);
+    /// <summary>The longest a startup restore (credential-store read and one token refresh) may take before it ends Unavailable.</summary>
+    public TimeSpan RestoreTimeout { get; set; } = TimeSpan.FromSeconds(45);
 
     private readonly HcgAuthClient _auth;
     private readonly ISecureCredentialStore _store;
@@ -100,39 +102,111 @@ public sealed class HcgAccountService : IDisposable
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Restores a stored session (refreshing it) at startup.</summary>
-    public async Task InitializeAsync(CancellationToken ct = default)
+    private Task? _restore; // the one restore in flight (guarded by _restoreLock)
+    private readonly object _restoreLock = new();
+
+    /// <summary>
+    /// Restores a stored session (refreshing it) at startup. Single-flight: a caller that arrives while a restore is
+    /// running (Retry connection, re-applying the same configuration, a second start-up path) joins it instead of starting
+    /// another, so the stored refresh token is used once. It always ends in a terminal state — SignedIn, SignedOut,
+    /// Expired or Unavailable (with Retry) — within <see cref="RestoreTimeout"/>; never left at Restoring.
+    /// </summary>
+    public Task InitializeAsync(CancellationToken ct = default)
     {
-        if (Status == HcgAccountStatus.NotConfigured) return;
-        StoredSession? stored;
+        if (Status == HcgAccountStatus.NotConfigured) return Task.CompletedTask;
+        Task restore;
+        lock (_restoreLock)
+        {
+            if (_restore is { IsCompleted: false } running) restore = running;
+            else _restore = restore = Task.Run(() => RestoreAsync(ct), CancellationToken.None);
+        }
+        return restore;
+    }
+
+    /// <summary>True while a startup restore is running.</summary>
+    public bool IsRestoring { get { lock (_restoreLock) return _restore is { IsCompleted: false }; } }
+
+    private async Task RestoreAsync(CancellationToken callerCt)
+    {
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(callerCt);
+        bounded.CancelAfter(RestoreTimeout);
+        var ct = bounded.Token;
+        HcgIdentity? identity = null;
         try
         {
-            var json = await _store.ReadAsync(Configuration.SessionStoreAccount, ct).ConfigureAwait(false);
-            stored = json is null ? null : JsonSerializer.Deserialize<StoredSession>(json);
+            StoredSession? stored;
+            try
+            {
+                // A keychain read is synchronous and can wait for the system (a locked keychain): it is bounded too.
+                var json = await Task.Run(() => _store.ReadAsync(Configuration.SessionStoreAccount, ct), ct).WaitAsync(ct).ConfigureAwait(false);
+                stored = json is null ? null : JsonSerializer.Deserialize<StoredSession>(json);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log.LogWarning("The stored HCG session could not be read: {Error}", ex.GetType().Name);
+                Set(HcgAccountStatus.SignedOut, $"The {_store.Description} could not be reached ({Security.SecretRedactor.Redact(ex.Message)}). " +
+                    "You can still sign in; the session then lasts for this run only unless the keyring becomes available.", null);
+                return;
+            }
+            if (stored is null || stored.Version != 1 || stored.ClientId != Configuration.ClientId
+                || (stored.Issuer is { } iss && iss != IssuerKey(Configuration.Issuer)))
+            {
+                // Another client's, another issuer's or an old format: never reused, and its refresh token is never sent anywhere.
+                if (stored is not null) await SafeDeleteAsync().ConfigureAwait(false);
+                if (Status is HcgAccountStatus.Restoring or HcgAccountStatus.Unavailable) Set(HcgAccountStatus.SignedOut, "Not signed in.", null);
+                return;
+            }
+            if (IsSignedIn) return; // a sign-in finished meanwhile: nothing to restore
+            identity = new HcgIdentity(stored.Subject, stored.Email, stored.DisplayName);
+            Set(HcgAccountStatus.Restoring, "Restoring your HCG session…", identity);
+            var placeholder = new HcgSession
+            {
+                AccessToken = "", RefreshToken = stored.RefreshToken, ExpiresAt = DateTimeOffset.MinValue, Identity = identity,
+                ClientId = stored.ClientId, OrganisationId = stored.OrganisationId,
+            };
+            // WaitAsync: the bound holds even if the HTTP stack does not observe cancellation; a late answer still signs in.
+            await Task.Run(() => RefreshCoreAsync(placeholder, ct), CancellationToken.None).WaitAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException || ex is HcgAuthException { Failure: HcgAuthFailure.Cancelled })
         {
-            _log.LogWarning("The stored HCG session could not be read: {Error}", ex.GetType().Name);
-            Set(HcgAccountStatus.SignedOut, $"The {_store.Description} could not be reached ({Security.SecretRedactor.Redact(ex.Message)}). " +
-                "You can still sign in; the session then lasts for this run only unless the keyring becomes available.", null);
-            return;
+            var timedOut = !callerCt.IsCancellationRequested;
+            EndUnresolved(identity, timedOut
+                ? $"HCG did not answer within {RestoreTimeout.TotalSeconds:0} s while your session was being restored{(identity is null ? $" (the {_store.Description} did not answer)" : "")}."
+                : "Restoring your HCG session was stopped before HCG answered.");
         }
-        if (stored is null || stored.Version != 1 || stored.ClientId != Configuration.ClientId
-            || (stored.Issuer is { } iss && iss != IssuerKey(Configuration.Issuer)))
+        catch (Exception ex)
         {
-            // Another client's, another issuer's or an old format: never reused, and its refresh token is never sent anywhere.
-            if (stored is not null) await SafeDeleteAsync().ConfigureAwait(false);
-            return;
+            _log.LogWarning("Restoring the HCG session failed: {Error}", ex.GetType().Name);
+            EndUnresolved(identity, $"Your HCG session could not be restored ({ex.GetType().Name}: {Security.SecretRedactor.Redact(ex.Message)}).");
         }
-        var identity = new HcgIdentity(stored.Subject, stored.Email, stored.DisplayName);
-        Set(HcgAccountStatus.Restoring, "Restoring your HCG session…", identity);
-        var placeholder = new HcgSession
+        finally
         {
-            AccessToken = "", RefreshToken = stored.RefreshToken, ExpiresAt = DateTimeOffset.MinValue, Identity = identity,
-            ClientId = stored.ClientId, OrganisationId = stored.OrganisationId,
-        };
-        await RefreshCoreAsync(placeholder, ct).ConfigureAwait(false);
+            // Whatever happened, never stay at Restoring: a valid session means signed in, otherwise unresolved.
+            if (Status == HcgAccountStatus.Restoring)
+            {
+                if (_session is { AccessToken.Length: > 0 } s && !s.ExpiresSoon(_time.GetUtcNow())) Set(HcgAccountStatus.SignedIn, SignedInMessage(s), s.Identity);
+                else EndUnresolved(identity, "Restoring your HCG session ended without an answer from HCG.");
+            }
+        }
     }
+
+    /// <summary>
+    /// Restore ended without HCG's answer (timeout, cancellation, unexpected failure). The stored session is kept — this
+    /// is not a sign-out — and the Account page offers Retry (and Sign in). Local builds and signing are not affected.
+    /// </summary>
+    private void EndUnresolved(HcgIdentity? identity, string why)
+    {
+        if (IsSignedIn) return;
+        if (identity is null)
+        {
+            Set(HcgAccountStatus.SignedOut, why + " You can sign in again. Local builds and signing do not need an account.", null);
+            return;
+        }
+        Set(HcgAccountStatus.Unavailable, why + " Your stored session is kept: use Retry, or sign in again. Account features are paused; local builds and signing keep working.", identity);
+        ScheduleRetry();
+    }
+
+    private static string SignedInMessage(HcgSession s) => $"Signed in as {s.Identity.Email ?? s.Identity.DisplayName ?? "your HCG account"}.";
 
     /// <summary>Sign in with HCG: system browser → HCG sign-in/consent → loopback callback → verified session.</summary>
     public async Task SignInAsync(ISystemBrowser browser, CancellationToken ct = default)
@@ -276,6 +350,7 @@ public sealed class HcgAccountService : IDisposable
             Set(HcgAccountStatus.NotConfigured, NotConfiguredMessage(config, null), null);
             return;
         }
+        if (sameClient && IsRestoring) await InitializeAsync(ct).ConfigureAwait(false); // joins the restore in flight
         if (sameClient && _session is not null) { Changed?.Invoke(this, EventArgs.Empty); return; }
         Set(HcgAccountStatus.SignedOut, sameClient ? "Not signed in." : "The new HCG Connect configuration is in use. Sign in to connect your HCG account.", null);
         if (sameClient) await InitializeAsync(ct).ConfigureAwait(false);
@@ -385,7 +460,13 @@ public sealed class HcgAccountService : IDisposable
         try
         {
             var latest = _session ?? current;
-            if (latest.AccessToken.Length > 0 && !latest.ExpiresSoon(_time.GetUtcNow()) && latest.AccessToken != current.AccessToken) return; // refreshed meanwhile
+            if (latest.AccessToken.Length > 0 && !latest.ExpiresSoon(_time.GetUtcNow()) && latest.AccessToken != current.AccessToken)
+            {
+                // Refreshed meanwhile by another caller. A caller that set Restoring (or Unavailable) must not leave that
+                // state over a valid session: the account page would say "Restoring" while HCG calls succeed with it.
+                if (Status != HcgAccountStatus.SignedIn) Set(HcgAccountStatus.SignedIn, SignedInMessage(latest), latest.Identity);
+                return;
+            }
             if (latest.RefreshToken.Length == 0)
             {
                 await ForgetAsync().ConfigureAwait(false);
@@ -402,7 +483,7 @@ public sealed class HcgAccountService : IDisposable
                 // Keep the stored refresh token: an outage is not a sign-out. Retry later.
                 lock (_gate) _session = latest.AccessToken.Length > 0 ? latest : null;
                 Set(HcgAccountStatus.Unavailable, "HCG could not be reached, so your session could not be renewed. Account features are paused; local builds keep working. Try again later.", latest.Identity);
-                ScheduleRetry(current);
+                ScheduleRetry();
             }
             catch (HcgAuthException ex) when (ex.Failure != HcgAuthFailure.Cancelled)
             {
@@ -413,25 +494,8 @@ public sealed class HcgAccountService : IDisposable
         finally { _refreshGate.Release(); }
     }
 
-    /// <summary>Retries a session restore/renewal that failed only because HCG was unreachable.</summary>
-    public async Task RetryAsync(CancellationToken ct = default)
-    {
-        if (Status != HcgAccountStatus.Unavailable) return;
-        var json = await _store.ReadAsync(Configuration.SessionStoreAccount, ct).ConfigureAwait(false);
-        if (json is null) { Set(HcgAccountStatus.SignedOut, "Not signed in.", null); return; }
-        var stored = JsonSerializer.Deserialize<StoredSession>(json)!;
-        if (stored.ClientId != Configuration.ClientId || (stored.Issuer is { } iss && iss != IssuerKey(Configuration.Issuer)))
-        {
-            await SafeDeleteAsync().ConfigureAwait(false);
-            Set(HcgAccountStatus.SignedOut, "Not signed in.", null);
-            return;
-        }
-        await RefreshCoreAsync(new HcgSession
-        {
-            AccessToken = "", RefreshToken = stored.RefreshToken, ExpiresAt = DateTimeOffset.MinValue,
-            Identity = new HcgIdentity(stored.Subject, stored.Email, stored.DisplayName), ClientId = stored.ClientId, OrganisationId = stored.OrganisationId,
-        }, ct).ConfigureAwait(false);
-    }
+    /// <summary>Retries a session restore/renewal that ended unresolved (HCG unreachable, timed out or interrupted).</summary>
+    public Task RetryAsync(CancellationToken ct = default) => Status == HcgAccountStatus.Unavailable ? InitializeAsync(ct) : Task.CompletedTask;
 
     private void ScheduleRefresh(HcgSession session)
     {
@@ -451,7 +515,7 @@ public sealed class HcgAccountService : IDisposable
         });
     }
 
-    private void ScheduleRetry(HcgSession session)
+    private void ScheduleRetry()
     {
         _refreshTimer?.Cancel();
         var cts = new CancellationTokenSource();

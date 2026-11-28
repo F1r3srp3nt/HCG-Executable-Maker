@@ -607,6 +607,28 @@ jobs:
           refuse zip-checksum "this is not the file that was published" --app "$OUT/input/Hello Avalonia.app.zip" --input-checksums "$OUT/input/SHA256SUMS-wrong.txt" --out "$OUT/refused" --test --entitlements "$E" --confirm-entitlements
           if [ -e "$OUT/refused" ] && [ -n "$(find "$OUT/refused" -type f)" ]; then echo "::error::a refused run wrote files"; exit 1; fi
 
+      - name: Signing setup check on a Mac with no Developer ID identity and no notary profile (real security and notarytool; nothing starts)
+        shell: bash
+        run: |
+          set +e -uo pipefail
+          dotnet src/HCG.ExecutableMaker.App/bin/Release/net10.0/HCGExecutableMaker.dll --mac-sign-existing --check-setup --pkg \
+            --notary-profile HCG-CI-Missing-Profile > "$OUT/check-setup.log" 2>&1; rc=$?
+          cat "$OUT/check-setup.log"
+          check() { if grep -F "$1" "$OUT/check-setup.log" >/dev/null; then echo "✓ $1"; else echo "::error::check-setup: missing \"$1\""; exit 1; fi; }
+          [ "$rc" -eq 3 ] || { echo "::error::check-setup exited $rc, expected 3 (not ready)"; exit 1; }
+          check "Developer ID Application: not on this Mac"
+          check "Developer ID Installer: not on this Mac"
+          check "Manage Certificates"
+          check 'xcrun notarytool store-credentials "HCG-CI-Missing-Profile"'
+          check "The pipeline has not started."
+          # The same Mac signing for real without an identity: refused before anything runs, and said so.
+          dotnet src/HCG.ExecutableMaker.App/bin/Release/net10.0/HCGExecutableMaker.dll --mac-sign-existing --app "$OUT/ci/Hello Avalonia.app" --out "$OUT/no-identity" \
+            --identity "Developer ID Application: Nobody (ZZZZZZZZZZ)" --entitlements "$OUT/app.entitlements" --confirm-entitlements > "$OUT/no-identity.log" 2>&1
+          cat "$OUT/no-identity.log"
+          grep -F "is not in the keychain" "$OUT/no-identity.log" >/dev/null || { echo "::error::no-identity run did not say why"; exit 1; }
+          if [ -e "$OUT/no-identity" ] && [ -n "$(find "$OUT/no-identity" -type f)" ]; then echo "::error::a run without an identity wrote files"; exit 1; fi
+          echo "✓ without a Developer ID identity nothing is copied or signed"
+
       - name: Sign — ad-hoc TEST identity, hardened runtime, entitlements from the plist, .pkg, .dmg, release version 1.2.0-beta.1, passports (no notarization); then the same app from its published ZIP
         shell: bash
         run: |

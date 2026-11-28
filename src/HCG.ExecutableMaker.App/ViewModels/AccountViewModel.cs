@@ -124,8 +124,10 @@ public sealed partial class AccountViewModel : PageViewModel
         IsSigningIn = s == HcgAccountStatus.SigningIn;
         IsNotConfigured = s == HcgAccountStatus.NotConfigured;
         IsClientRejected = s == HcgAccountStatus.ClientRejected;
+        // After a restore that ended unresolved (Unavailable: HCG unreachable, timed out or interrupted) both are offered:
+        // Try again with the stored session, or Sign in again.
         CanSignIn = s is HcgAccountStatus.SignedOut or HcgAccountStatus.Expired or HcgAccountStatus.Revoked or HcgAccountStatus.Denied or HcgAccountStatus.ClientRejected
-                    || (s == HcgAccountStatus.Unavailable && _account.Identity is null);
+                    or HcgAccountStatus.Unavailable;
         CanRetry = s == HcgAccountStatus.Unavailable && _account.Identity is not null;
         (AccountTag, AccountHeadline) = s switch
         {

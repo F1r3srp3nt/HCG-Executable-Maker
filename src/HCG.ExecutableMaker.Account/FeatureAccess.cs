@@ -358,6 +358,15 @@ public sealed class FeatureAccessService : IDisposable
                 ? "HCG's access service is not available on this HCG site."
                 : ex.Message) + " Access is unknown until HCG answers; local builds keep working.");
         }
+        catch (Exception ex)
+        {
+            // Never left at "Checking": a cancelled or unexpected failure is an unknown answer too (never a denial, never
+            // a grant), retried after a minute. Authentication is not touched — this is authorization only.
+            ArmRetry(OutageRetry);
+            Set(FeatureAccessStatus.Unavailable, (ex is OperationCanceledException
+                ? "Checking your access with HCG was stopped before HCG answered."
+                : $"Checking your access with HCG failed ({ex.GetType().Name}).") + " Access is unknown until HCG answers; local builds keep working.");
+        }
         finally { _gate.Release(); }
     }
 

@@ -110,7 +110,7 @@ public sealed class ExistingAppDistributionTests : IDisposable
         { "adhoc-with-identity", "uses no certificate" },
         { "adhoc-notarize", "Test builds are not notarized" },
         { "adhoc-signed-pkg", "stays unsigned" },
-        { "no-identity", "Choose a Developer ID Application identity" },
+        { "no-identity", "Not started: choose a Developer ID Application identity" },
         { "unknown-identity", "is not in the keychain" },
         { "development-identity", "is not a Developer ID Application identity" },
         { "other-team-installer", "belongs to another team" },
@@ -228,9 +228,12 @@ public sealed class ExistingAppDistributionTests : IDisposable
         var copy = _t.Combine("out", "HCG Mail.app");
         Assert.Equal(copy, result.SignedApp);
 
-        // Copy first, extended attributes cleared, then every signature on the copy only.
-        Assert.Equal(["/usr/bin/ditto", Path.GetFullPath(app), copy], [mac.Calls[0].Executable, .. mac.Calls[0].Arguments]);
-        Assert.Equal(["-cr", copy], mac.Calls[1].Arguments);
+        // The notary profile is checked with Apple before anything is touched; then copy first, extended attributes cleared,
+        // then every signature on the copy only.
+        Assert.Equal(["notarytool", "history", "--keychain-profile", "HCG-Notary", "--output-format", "json"], mac.Calls[0].Arguments);
+        Assert.Equal(["/usr/bin/ditto", Path.GetFullPath(app), copy], [mac.Calls[1].Executable, .. mac.Calls[1].Arguments]);
+        Assert.Equal(["-cr", copy], mac.Calls[2].Arguments);
+        Assert.Contains(result.Steps, s => s is { Name: "Notary credentials", Status: VerificationStatus.Passed });
         var signs = mac.Calls.Where(c => c.Executable.EndsWith("codesign") && c.Arguments.Contains("--sign")).ToList();
         Assert.All(signs, s => Assert.StartsWith(copy, s.Arguments[^1], StringComparison.Ordinal));
         Assert.All(signs, s => Assert.Equal(AppSha, s.Arguments[s.Arguments.ToList().IndexOf("--sign") + 1]));
@@ -559,11 +562,46 @@ public sealed class ExistingAppDistributionTests : IDisposable
         Assert.Empty(result.ReadyForStore);
     }
 
+    // ───────────── Not started: identities and notary credentials ─────────────
+
+    [Fact]
+    public void Without_any_Developer_ID_Application_identity_the_plan_says_nothing_started_and_rejects_Apple_Development_as_a_substitute()
+    {
+        var onlyDevelopment = new MacSigningInventory { Identities = [Keychain.Identities[3]] }; // Apple Development only
+        var plan = Service().Plan(Request(MailLikeApp(), r => r with { IdentitySha1 = null, MakePkg = false, InstallerSha1 = null }), onlyDevelopment);
+        var problem = Assert.Single(plan.Problems);
+        Assert.StartsWith("Not started:", problem);
+        Assert.Contains("Nothing was signed or sent to Apple", problem);
+        Assert.Contains("Apple Development", problem);
+        Assert.Contains("cannot be used instead", problem);
+        Assert.DoesNotContain("failed", problem, StringComparison.OrdinalIgnoreCase); // not a signing or notarization failure
+    }
+
+    [Theory]
+    [InlineData(69, "Error: No Keychain password item found for profile: HCG-Notary", "is not stored on this Mac")]
+    [InlineData(1, "Error: HTTP status code: 401. Unable to authenticate. Invalid credentials.", "rejected the credentials")]
+    [InlineData(1, "Error: HTTP status code: 403. A required agreement is missing or has expired.", "Account Holder must accept")]
+    public async Task A_notary_profile_that_does_not_work_stops_before_anything_is_copied_or_signed(int exit, string error, string expected)
+    {
+        var app = MailLikeApp();
+        var mac = new FakeMac { NotaryHistory = (exit, error) };
+        var result = await Service(mac).RunAsync(Request(app, r => r with { NotaryKeychainProfile = "HCG-Notary" }), Keychain, _ => { }, CancellationToken.None);
+        Assert.False(result.Succeeded);
+        var step = result.Steps.Single(s => s.Name == "Notary credentials");
+        Assert.Equal(VerificationStatus.Failed, step.Status);
+        Assert.StartsWith("Not started:", step.Detail);
+        Assert.Contains(expected, step.Detail);
+        Assert.Single(mac.Calls);                                     // only the check: no copy, no codesign, no submission
+        Assert.False(Directory.Exists(_t.Combine("out", "HCG Mail.app")));
+    }
+
     private sealed class FakeMac : IProcessRunner
     {
         public List<ProcessSpec> Calls { get; } = [];
         public List<string> SignedEntitlements { get; } = [];
         public string NotaryStatus { get; init; } = "Accepted";
+        /// <summary>notarytool history's answer for the keychain profile check (exit code, stderr).</summary>
+        public (int Exit, string Error) NotaryHistory { get; init; } = (0, "");
         public bool WrongTeam { get; init; }
         /// <summary>The distribution ZIP is made without the ticket (as if the app had been zipped before stapling).</summary>
         public bool ZipWithoutTicket { get; init; }
@@ -658,6 +696,8 @@ public sealed class ExistingAppDistributionTests : IDisposable
                     var app = Directory.EnumerateDirectories(_pkgRoot!, "*.app").Single();
                     Copy(app, Path.Combine(x, "component.pkg", "Payload", Path.GetFileName(app)));
                     return (0, "", "");
+                case "xcrun" when a is ["notarytool", "history", ..]:
+                    return (NotaryHistory.Exit, NotaryHistory.Exit == 0 ? "{\"history\":[]}" : "", NotaryHistory.Error);
                 case "xcrun" when a is ["notarytool", "submit", ..]:
                     return (0, $"{{\"id\":\"2f1c-{Calls.Count}\",\"status\":\"{NotaryStatus}\",\"message\":\"Processing complete\"}}", "");
                 case "xcrun" when a is ["stapler", "staple", var path]:

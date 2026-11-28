@@ -2,6 +2,36 @@
 
 All notable changes to HCG Executable Maker. Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] — HCG session restore always ends; Developer ID signing diagnosis; notary profile checked first
+
+### Fixed
+- **The Account page stayed on "Restoring your HCG session" while Plan and access said "Signed in".** A second restore started
+  while the startup restore was still refreshing (Retry connection, Import or re-applying the same configuration). Its
+  keychain read took a moment, then it set Restoring after the first restore had already signed in. It found the session
+  "refreshed meanwhile" and returned without a terminal state; HCG calls kept working with the valid session underneath.
+  This code path dates from the first account commit; no earlier fix for it existed in the history or on any branch. Now:
+  - restore is single-flight: concurrent callers join one restore, and the stored refresh token is used once;
+  - the "refreshed meanwhile" path reports the valid session as signed in;
+  - a restore always ends SignedIn, SignedOut, Expired or Unavailable within a bound (45 s, keychain read included). A
+    timeout, cancellation or unexpected failure keeps the stored session and offers Retry and Sign in;
+  - feature access (authorization) never stays on "Checking": a cancelled or unexpected answer is "unknown", never a grant
+    or a denial, and it never changes the session. Local builds and signing do not depend on either.
+  Regression tests reproduce the exact interleaving.
+- **"Sign an existing app" showed 0 Developer ID identities with an empty dropdown.** `security find-identity -v` lists only
+  valid identities, so absent, key-less, expired and untrusted certificates looked the same. The page now shows a **Signing
+  diagnosis** (read-only) that names which one it is and what to do. Apple Development is never offered as a substitute.
+  A blocked plan says "Not started: … nothing was signed or sent to Apple".
+
+### Added
+- `--mac-sign-existing --check-setup [--pkg] [--notary-profile <name>]`: checks the Developer ID identities and the notary
+  profile and starts nothing (exit 0 ready, 3 not ready).
+- The notary keychain profile is checked with Apple (`notarytool history`; no upload, no App Store Connect record) before a
+  notarizing run copies or signs anything. *Check notary profile with Apple* button on the page. Answers: not stored,
+  credentials rejected, agreement missing, Apple unreachable.
+- docs/HCG-MAIL-MACOS.md: the exact Developer ID setup for distributing HCG Mail through HCG Store.
+- CI (macos-sign-existing): `--check-setup` on a runner with no Developer ID and no notary profile, with the real security
+  and notarytool; a run with a missing identity writes nothing.
+
 ## [Unreleased] — Sign an existing app: ZIP input, original re-hashed, DMG, the ZIP as downloaded, gated Ship to Store
 
 One pipeline: PR #22's **Sign an existing app** (`--mac-sign-existing`, `ExistingAppDistribution`) stays the only page
