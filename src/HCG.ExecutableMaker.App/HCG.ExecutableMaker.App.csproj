@@ -26,5 +26,6 @@
     <ProjectReference Include="..\HCG.ExecutableMaker.Account\HCG.ExecutableMaker.Account.csproj" />
     <ProjectReference Include="..\HCG.ExecutableMaker.Porting\HCG.ExecutableMaker.Porting.csproj" />
     <ProjectReference Include="..\HCG.Impactor\HCG.Impactor.csproj" />
+    <ProjectReference Include="..\HCG.Signing.Contract\HCG.Signing.Contract.csproj" />
   </ItemGroup>
 </Project>

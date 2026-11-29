@@ -11,6 +11,9 @@
     <Project Path="src/HCG.ExecutableMaker.ProjectInspection/HCG.ExecutableMaker.ProjectInspection.csproj" />
     <Project Path="src/HCG.ExecutableMaker.Security/HCG.ExecutableMaker.Security.csproj" />
     <Project Path="src/HCG.Impactor/HCG.Impactor.csproj" />
+    <Project Path="src/HCG.Signing.Contract/HCG.Signing.Contract.csproj" />
+    <Project Path="src/HCG.SigningStudio.Core/HCG.SigningStudio.Core.csproj" />
+    <Project Path="src/HCG.SigningStudio/HCG.SigningStudio.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/ui-driver/HCG.ExecutableMaker.UiDriver.csproj" />

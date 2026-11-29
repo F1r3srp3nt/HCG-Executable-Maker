@@ -30,7 +30,9 @@ namespace HCG.ExecutableMaker.App;
 /// --store-request &lt;disable|restore|supersede|make-current&gt; --release &lt;id&gt; --reason "…" --confirm &lt;version&gt;
 ///                     records an availability request for the people who approve and publish (changes nothing)
 /// [--sign-in]         sign in first when no session is stored
-/// --manifest &lt;store-submission.json&gt;   take the release and the files from a submission manifest (private draft only)
+/// --manifest &lt;store-submission.json&gt;   take the release and the files from a submission manifest (private draft only;
+///                     a manifest of TEST-signed files only to a TEST Store on this computer: exit 8 otherwise)
+/// [--json-receipt &lt;file&gt;]   write the draft's receipt (release, status, Control Center link, artifacts) as JSON
 /// --store-status      connection diagnostics: eleven separate checks with HCG Store's actual answers (redacted;
 ///                     changes nothing). Exit 0 when private drafts can be uploaded, 5 when not, 4 when unreachable.
 /// [--diagnostics-out &lt;file&gt;] also write the diagnostics text to a file; with --sign-in, signs in first when needed
@@ -54,6 +56,13 @@ internal static class ShipToStoreCommand
         var account = services.GetRequiredService<HcgAccountService>();
         Console.WriteLine(HostInfo.BuildIdentity);
         if (args.Contains("--store-status")) return StoreStatus(services, StoreOrigin.Parse(Arg("--store")), Arg("--diagnostics-out"), args.Contains("--sign-in"));
+        // Test-signed handoffs (HCG Signing Studio) go only to a TEST Store on this computer: refused before any sign-in or
+        // contact with a Store, so test signatures never reach a real HCG Store.
+        if (Arg("--manifest") is { } earlyManifest && File.Exists(Path.GetFullPath(earlyManifest)) && StoreSubmission.IsTestSignature(Path.GetFullPath(earlyManifest)))
+        {
+            var target = StoreOrigin.Parse(Arg("--store")) ?? services.GetRequiredService<StoreClientFactory>().OriginAsync().GetAwaiter().GetResult();
+            if (StoreSubmission.UploadRefusal(true, target) is { } early) { Console.Error.WriteLine(early); return 8; }
+        }
         account.InitializeAsync().GetAwaiter().GetResult();
         if (!account.IsSignedIn && args.Contains("--sign-in"))
         {
@@ -129,6 +138,12 @@ internal static class ShipToStoreCommand
             }
             (StoreReleaseRequest Release, IReadOnlyList<(string Path, string Sha256, long Size)> Files)? manifest =
                 Arg("--manifest") is { } mf ? StoreSubmission.Load(Path.GetFullPath(mf)) : null;
+            // Test-signed handoffs (HCG Signing Studio) go only to a TEST Store on this computer, never to a real one.
+            if (Arg("--manifest") is { } mft && StoreSubmission.UploadRefusal(StoreSubmission.IsTestSignature(Path.GetFullPath(mft)), origin) is { } testRefusal)
+            {
+                Console.Error.WriteLine(testRefusal);
+                return 8;
+            }
             var product = manifest?.Release.ProductId ?? Arg("--product") ?? throw new ArgumentException("--product is required");
             if (Arg("--draft-product") is { } title)
             {
@@ -226,6 +241,19 @@ internal static class ShipToStoreCommand
                                                              (a.Readiness is { } rd ? $"\n    HCG Store: {rd.Label}" : ""));
             foreach (var i in result.Items.Where(i => i.Passport is not null)) Console.WriteLine($"  {i.FileName}: Release Passport {i.Passport}");
             Console.WriteLine($"Review in HCG Store: {r.ReviewUrl}");
+            if (Arg("--json-receipt") is { } receiptPath)
+            {
+                // A machine-readable receipt for the caller (HCG Signing Studio): the private draft, never a publication.
+                File.WriteAllText(Path.GetFullPath(receiptPath), System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    format = "hcg.store-receipt", formatVersion = 1, store = origin.ToString(), releaseId = r.Id, productId = r.ProductId, productTitle = r.ProductTitle,
+                    version = r.Version, build = r.Build, status = r.Status, requestedEligibility = r.RequestedEligibility, publishes = false,
+                    controlCenterUrl = r.ReviewUrl, continuedExistingDraft = result.ContinuedExistingDraft,
+                    testSignature = Arg("--manifest") is { } mfr && StoreSubmission.IsTestSignature(Path.GetFullPath(mfr)),
+                    artifacts = r.Artifacts.Select(a => new { file = a.FileName, status = a.Status, sha256 = a.Sha256 ?? a.DeclaredSha256 }),
+                }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web) { WriteIndented = true }));
+                Console.WriteLine($"Receipt: {Path.GetFullPath(receiptPath)}");
+            }
             PrintManager(client, r.Id);
             var ok = result.AllVerified;
             if (args.Contains("--verify-download"))

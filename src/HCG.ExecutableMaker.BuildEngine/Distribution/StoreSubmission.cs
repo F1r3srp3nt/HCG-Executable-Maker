@@ -85,6 +85,19 @@ public static class StoreSubmission
         };
     }
 
+    public const string TestSignaturePolicy =
+        "TEST SIGNATURE: ad-hoc, no certificate, never notarized. Accepted only by a TEST HCG Store on this computer, as a private draft for testing. Never for public distribution.";
+
+    /// <summary>True when the manifest was made from test-signed files (hcg-signing handoff).</summary>
+    public static bool IsTestSignature(string manifestPath) =>
+        JsonNode.Parse(File.ReadAllText(manifestPath))?["testSignature"]?.GetValue<bool>() == true;
+
+    /// <summary>Null when the manifest may go to <paramref name="origin"/>; a TEST signature only to a Store on this computer.</summary>
+    public static string? UploadRefusal(bool testSignature, Uri origin) =>
+        testSignature && !StoreSessionPolicy.IsLocal(origin)
+            ? $"This manifest holds TEST-signed files (ad-hoc, not notarized); they never go to {origin.Host}. {TestSignaturePolicy} Nothing was sent."
+            : null;
+
     public static string Serialize(JsonObject manifest) => manifest.ToJsonString(Json) + "\n";
 
     /// <summary>The release body and the files (next to the manifest) with the SHA-256 and size each was declared with.</summary>

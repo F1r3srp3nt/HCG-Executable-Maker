@@ -629,6 +629,63 @@ jobs:
           if [ -e "$OUT/no-identity" ] && [ -n "$(find "$OUT/no-identity" -type f)" ]; then echo "::error::a run without an identity wrote files"; exit 1; fi
           echo "✓ without a Developer ID identity nothing is copied or signed"
 
+      - name: HCG Signing Studio vertical slice — import → Maker's engine (hcg-signing/1) → verified TEST-signed copy → private Store draft handoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet build src/HCG.SigningStudio -c Release -v q
+          MAKER="$PWD/src/HCG.ExecutableMaker.App/bin/Release/net10.0/HCGExecutableMaker"
+          STUDIO="$PWD/src/HCG.SigningStudio/bin/Release/net10.0/HCGSigningStudio"
+          "$MAKER" --signing-api capabilities | tee "$OUT/studio-capabilities.json"
+          python3 - "$OUT/studio-capabilities.json" <<'PY'
+          import json, sys
+          c = json.load(open(sys.argv[1]))
+          assert c["protocol"] == "hcg-signing/1", c
+          p = {x["platform"]: x for x in c["platforms"]}
+          assert p["macos"]["support"] == "supported", p["macos"]
+          assert all(v["support"] != "supported" for k, v in p.items() if k != "macos"), p   # no platform claimed without an adapter
+          print("✓ capabilities: macOS supported, nothing else claimed")
+          PY
+          "$STUDIO" --version
+          "$STUDIO" --headless-slice --maker "$MAKER" --app "$OUT/ci/Hello Avalonia.app" --entitlements "$OUT/app.entitlements" \
+            --out "$OUT/studio" --product hcg-signing-studio-slice --version 1.2.0 --build 7 2>&1 | tee "$OUT/studio-slice.log"
+          grep -F "Vertical slice: all checks passed" "$OUT/studio-slice.log" >/dev/null
+          # Independent checks of what the slice produced (not Studio's or Maker's word for it).
+          SIGNED="$(find "$OUT/studio" -maxdepth 1 -name '*.app' -type d | head -1)"
+          codesign --verify --deep --strict "$SIGNED" && echo "✓ the signed copy verifies"
+          codesign -dv "$SIGNED" 2>&1 | grep "^Signature=adhoc" >/dev/null && echo "✓ it is an ad-hoc TEST signature"
+          python3 - "$OUT/studio" <<'PY'
+          import json, sys, os, hashlib
+          d = sys.argv[1]
+          m = json.load(open(os.path.join(d, "store-submission.json")))
+          h = json.load(open(os.path.join(d, "signing-handoff.json")))
+          r = json.load(open(os.path.join(d, "signing-studio-report.json")))
+          assert m["testSignature"] is True and m["publishes"] is False and m["release"]["eligibility"] == "private"
+          assert m["release"]["releaseNotes"][0].startswith("TEST SIGNATURE")
+          for a in m["artifacts"]:
+              f = os.path.join(d, a["file"])
+              assert hashlib.sha256(open(f, "rb").read()).hexdigest() == a["declare"]["sha256"], a
+          assert h["publishes"] is False and h["testSignature"] is True
+          assert r["platformSigner"]["testSignature"] is True and r["platformSigner"].get("certificateSubject") is None
+          assert r["product"]["claim"]["verified"] is False and r["product"]["claim"].get("publisher") is None
+          print("✓ handoff: private, TEST-labelled, hashes match, signer and product claim recorded separately")
+          PY
+          # Maker's Ship to Store refuses a TEST-signed handoff for a real HCG Store before signing in or contacting it.
+          set +e
+          "$MAKER" --ship-to-store --manifest "$OUT/studio/store-submission.json" --store https://store.hakmicapitalgroup.com > "$OUT/studio-ship.log" 2>&1; rc=$?
+          set -e
+          cat "$OUT/studio-ship.log"
+          [ "$rc" -eq 8 ] && grep -F "TEST-signed" "$OUT/studio-ship.log" >/dev/null && echo "✓ a TEST signature never goes to a real HCG Store"
+          # An incompatible Maker is explained, not used.
+          printf '#!/bin/sh\necho "HCG Executable Maker 0.3.0"\nexit 2\n' > "$OUT/old-maker"; chmod 755 "$OUT/old-maker"
+          set +e; "$STUDIO" --headless-slice --maker "$OUT/old-maker" --app "$OUT/ci/Hello Avalonia.app" --entitlements "$OUT/app.entitlements" --out "$OUT/studio-old" > "$OUT/studio-old.log" 2>&1; rc=$?; set -e
+          cat "$OUT/studio-old.log"
+          [ "$rc" -eq 3 ] && grep -F "does not offer the signing interface" "$OUT/studio-old.log" >/dev/null && echo "✓ an older Maker is explained and not used"
+          # The window starts (and stays up) on this Mac.
+          "$STUDIO" > "$OUT/studio-ui.log" 2>&1 & pid=$!
+          sleep 12
+          if kill -0 "$pid" 2>/dev/null; then echo "✓ HCG Signing Studio's window is running"; kill "$pid"; else cat "$OUT/studio-ui.log"; echo "::error::Signing Studio exited"; exit 1; fi
+
       - name: Sign — ad-hoc TEST identity, hardened runtime, entitlements from the plist, .pkg, .dmg, release version 1.2.0-beta.1, passports (no notarization); then the same app from its published ZIP
         shell: bash
         run: |

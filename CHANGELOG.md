@@ -2,6 +2,38 @@
 
 All notable changes to HCG Executable Maker. Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] — HCG Signing Studio (foundation) on Executable Maker's signing engine: hcg-signing/1
+
+### Added
+- **hcg-signing/1**, Executable Maker's local signing interface. `--signing-api capabilities` prints one JSON object;
+  `--signing-api run --request <json> --stdin-control` streams JSON Lines events and is cancelled through standard input.
+  - Operations: inspect, diagnose, products, preview, sign, store-handoff.
+  - Every operation calls the engine Maker already uses (Sign an existing app, Developer ID diagnosis, notary check,
+    Signing Doctor, Release Passports, Store submission manifest); nothing is duplicated.
+  - Requests are strict JSON with absolute paths. Data shapes live in `src/HCG.Signing.Contract`.
+  - Capabilities claim macOS only where it runs; Windows, iOS and Linux are reported as not exposed.
+- **HCG Signing Studio** (`src/HCG.SigningStudio`, `src/HCG.SigningStudio.Core`), a separate desktop app.
+  - It finds Executable Maker (chosen path, `HCG_EXECUTABLE_MAKER`, /Applications, ~/Applications, local builds), checks
+    its capabilities, protocol, version and file permissions, explains incompatible ones, and lets you choose another.
+  - It starts Maker directly with fixed arguments; request data never reaches a command line.
+  - The window covers import and inspection, the certificate and private-key diagnosis, the product from HCG Store,
+    entitlement review and preview, signing, packaging and verification (notarization only when asked), results (hashes,
+    passports, signer, provenance) and Ship to Store.
+  - `--headless-slice` runs the vertical slice for CI.
+- **Owner and publisher** are recorded only where HCG's registry states them (it does not today). The platform signer
+  (subject, team, SHA-1/SHA-256) is recorded separately, and every report says that a publisher label never changes the
+  certificate's legal identity.
+- **Store handoff**: `store-submission.json` (a private draft, `publishes: false`) plus `signing-handoff.json` (hashes,
+  passports, reports, signer, product claim) next to the signed files. Only unchanged files of that sign run are accepted.
+  Developer ID files must be notarized and accepted by Gatekeeper.
+- **TEST signatures** are labelled everywhere. Ship to Store refuses a TEST manifest for any Store not on this computer
+  (exit 8, before sign-in).
+- `--ship-to-store --json-receipt <file>`: the draft's receipt with the Store Control Center link.
+- `StoreProduct.Owner`/`Publisher`, read only if HCG Store ever states them.
+- docs/SIGNING-STUDIO.md, including a design note keeping any future HCG release attestation separate from platform signing.
+- CI (macos-sign-existing): Studio's vertical slice with the real Maker on a Mac, independent codesign/hash checks of its
+  outputs, refusal of a real Store for the TEST handoff, an older Maker explained, and the window starts.
+
 ## [Unreleased] — HCG session restore always ends; Developer ID signing diagnosis; notary profile checked first
 
 ### Fixed

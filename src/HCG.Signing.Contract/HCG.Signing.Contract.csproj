@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>HCG.Signing.Contract</RootNamespace>
+    <Description>The versioned local signing interface (hcg-signing/1) between HCG Executable Maker's signing engine and its clients (HCG Signing Studio). Data shapes only; no engine code.</Description>
+  </PropertyGroup>
+</Project>

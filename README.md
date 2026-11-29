@@ -195,6 +195,7 @@ removed from the build process. Only build projects you trust. Details: [`docs/S
 - [`docs/HCG-PROJECTS.md`](docs/HCG-PROJECTS.md) — HCG Nexus (Theos .deb), HCG Mail iOS (.NET for iOS), HCG Sentinel (deployment-range preflight): routes, states, verification
 - [`docs/NATIVE-CPP.md`](docs/NATIVE-CPP.md) — C/C++: supported project types, trusted CMake configure, Make/sources, verification, limits
 - [`docs/TOOLCHAINS.md`](docs/TOOLCHAINS.md) — toolchain discovery (Xcode, Java, Android SDK, Node.js, C/C++) and readiness
+- [`docs/SIGNING-STUDIO.md`](docs/SIGNING-STUDIO.md) — HCG Signing Studio and the local signing interface (hcg-signing/1)
 - [`docs/TESTING.md`](docs/TESTING.md) — get a ready-to-run build (self-packaged) and test it on macOS/Windows
 - [`docs/STATUS.md`](docs/STATUS.md) — what is complete, what is not, verification evidence, continuation instructions
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — solution structure, data flow, extension points

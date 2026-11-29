@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>HCG.SigningStudio.Core</RootNamespace>
+    <Product>HCG Signing Studio</Product>
+    <Description>HCG Signing Studio's client of HCG Executable Maker's local signing interface (hcg-signing/1): finding a compatible Maker, starting it directly with structured arguments, events, cancellation and reports. No signing engine code: Maker signs.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\HCG.Signing.Contract\HCG.Signing.Contract.csproj" />
+  </ItemGroup>
+</Project>

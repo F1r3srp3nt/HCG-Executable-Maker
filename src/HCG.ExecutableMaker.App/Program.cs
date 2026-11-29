@@ -28,6 +28,10 @@ internal static class Program
         if (args.Contains("--build-readiness"))
             return BuildReadinessCommand.Run(args);
         // `HCGExecutableMaker --ship-to-store …`: upload a release to HCG Store as a private draft (see ShipToStoreCommand).
+        // The local signing interface (hcg-signing/1) for HCG Signing Studio: protocol only on standard output.
+        if (args.Contains(HCG.Signing.Contract.SigningProtocol.CommandFlag))
+            return SigningApiCommand.Run(args);
+
         if (args.Contains("--ship-to-store"))
             return ShipToStoreCommand.Run(args);
         // `HCGExecutableMaker --release-passport --app X.app --file X.app.zip …`: the build half for an existing macOS app archive.

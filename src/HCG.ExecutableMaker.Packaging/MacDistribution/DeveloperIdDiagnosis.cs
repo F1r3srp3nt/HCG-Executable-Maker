@@ -31,7 +31,7 @@ public sealed record DeveloperIdFinding(AppleCertificateKind Kind, DeveloperIdSt
 public sealed record ListedIdentity(string Sha1, string Name, AppleCertificateKind Kind, string? InvalidReason);
 
 /// <summary>A certificate <c>security find-certificate</c> lists (with or without a private key).</summary>
-public sealed record ListedCertificate(string Sha1, string Name, string? Keychain);
+public sealed record ListedCertificate(string Sha1, string Name, string? Keychain, string? Sha256 = null);
 
 public sealed record KeychainState(string Path, bool Searched, string? Problem);
 
@@ -228,16 +228,16 @@ public static partial class DeveloperIdDiagnostics
     public static IReadOnlyList<ListedCertificate> ParseCertificates(string output)
     {
         var list = new List<ListedCertificate>();
-        string? sha = null, keychain = null, label = null, alias = null;
+        string? sha = null, sha256 = null, keychain = null, label = null, alias = null;
         void Flush()
         {
-            if (sha is not null && (label ?? alias) is { } n && list.All(c => c.Sha1 != sha)) list.Add(new ListedCertificate(sha, n, keychain));
-            sha = keychain = label = alias = null;
+            if (sha is not null && (label ?? alias) is { } n && list.All(c => c.Sha1 != sha)) list.Add(new ListedCertificate(sha, n, keychain, sha256));
+            sha = sha256 = keychain = label = alias = null;
         }
         foreach (var raw in output.Split('\n'))
         {
             var line = raw.Trim();
-            if (line.StartsWith("SHA-256 hash:", StringComparison.Ordinal)) { Flush(); continue; }
+            if (line.StartsWith("SHA-256 hash:", StringComparison.Ordinal)) { Flush(); sha256 = line["SHA-256 hash:".Length..].Trim(); continue; }
             if (line.StartsWith("SHA-1 hash:", StringComparison.Ordinal)) { if (sha is not null) Flush(); sha = line["SHA-1 hash:".Length..].Trim(); continue; }
             if (line.StartsWith("keychain:", StringComparison.Ordinal)) { keychain = line["keychain:".Length..].Trim().Trim('"'); continue; }
             if (Attribute().Match(line) is { Success: true } a)

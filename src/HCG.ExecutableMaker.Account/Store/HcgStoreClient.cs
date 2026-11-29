@@ -476,6 +476,9 @@ public sealed record StoreProduct(string Id, string Title, string Source)
     public string? Cover { get; init; }
     public string? CurrentReleaseId { get; init; }
     public string? ProductUrl { get; init; }
+    /// <summary>Owner and publisher, only when HCG's registry states them (it does not today). Never filled in by Maker.</summary>
+    public string? Owner { get; init; }
+    public string? Publisher { get; init; }
 }
 public sealed record StoreProductPlatform(string Platform, string? Support)
 {

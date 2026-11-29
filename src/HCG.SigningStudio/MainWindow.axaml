@@ -1,0 +1,189 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:HCG.SigningStudio"
+        xmlns:core="using:HCG.SigningStudio.Core"
+        x:Class="HCG.SigningStudio.MainWindow"
+        x:DataType="local:MainViewModel"
+        Title="HCG Signing Studio" Width="1180" Height="900" MinWidth="820" Background="#0B141C">
+  <ScrollViewer>
+    <StackPanel Margin="28" Spacing="16" MaxWidth="1100">
+      <StackPanel Spacing="4">
+        <TextBlock Text="HAKMI CAPITAL GROUP" Classes="h" />
+        <TextBlock Text="HCG Signing Studio" FontSize="28" FontWeight="Bold" />
+        <TextBlock Classes="muted" Text="Sign, package, verify and hand off already-built apps with HCG Executable Maker's signing engine. Platform signing keys stay in your keychain; nothing is published from here." />
+      </StackPanel>
+
+      <!-- Engine -->
+      <Border Classes="card">
+        <StackPanel Spacing="8">
+          <Grid ColumnDefinitions="*,Auto,Auto">
+            <TextBlock Classes="h" Text="SIGNING ENGINE · HCG EXECUTABLE MAKER (hcg-signing/1)" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="Find again" Command="{Binding DetectMakerCommand}" Margin="8,0" />
+            <Button Grid.Column="2" Content="Choose Maker…" Command="{Binding ChooseMakerCommand}" />
+          </Grid>
+          <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding SelectedInstallation}" HorizontalAlignment="Stretch">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="core:MakerInstallation">
+                <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <SelectableTextBlock Classes="mono" Text="{Binding EngineSummary}" />
+        </StackPanel>
+      </Border>
+
+      <StackPanel Spacing="16" IsEnabled="{Binding EngineReady}">
+        <!-- 1. Import -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="1 · IMPORT AND INSPECT" />
+            <Grid ColumnDefinitions="*,Auto,Auto">
+              <TextBox Text="{Binding InputPath}" PlaceholderText="/path/to/App.app or App.app.zip" />
+              <Button Grid.Column="1" Content="Choose .app…" Command="{Binding ImportAppCommand}" Margin="8,0" />
+              <Button Grid.Column="2" Content="Choose ZIP…" Command="{Binding ImportZipCommand}" />
+            </Grid>
+            <Button Content="Inspect" Command="{Binding InspectCommand}" />
+            <SelectableTextBlock Classes="mono" Text="{Binding InspectSummary}" />
+            <SelectableTextBlock Classes="mono" Text="{Binding CurrentSignature}" />
+          </StackPanel>
+        </Border>
+
+        <!-- 2. Certificates and private keys -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Classes="h" Text="2 · CERTIFICATES AND PRIVATE KEYS (READ-ONLY DIAGNOSIS)" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Content="Check again" Command="{Binding DiagnoseCommand}" />
+            </Grid>
+            <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" HorizontalAlignment="Stretch" />
+            <Border Classes="test" IsVisible="{Binding IsTest}">
+              <TextBlock TextWrapping="Wrap" Foreground="#FFD27A" Text="TEST SIGNATURE — ad-hoc, no certificate, never notarized. Gatekeeper rejects it on other Macs. Its files are labelled TEST, never offered for public distribution, and accepted only by a TEST Store on this computer." />
+            </Border>
+            <StackPanel Spacing="6" IsVisible="{Binding !IsTest}">
+              <TextBlock Classes="muted" Text="Developer ID Application identity (certificate with its private key in your keychain; the key never leaves it):" />
+              <ComboBox ItemsSource="{Binding Identities}" SelectedItem="{Binding SelectedIdentity}" HorizontalAlignment="Stretch" />
+            </StackPanel>
+            <ItemsControl ItemsSource="{Binding Diagnosis}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <SelectableTextBlock Classes="mono" Text="{Binding}" Margin="0,2" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+
+        <!-- 3. Product, owner, publisher -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="3 · PRODUCT, OWNER AND PUBLISHER (FROM HCG'S REGISTRY)" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBox Text="{Binding StoreOrigin}" PlaceholderText="HCG Store address (empty: Executable Maker's configured Store)" />
+              <Button Grid.Column="1" Content="Load my products" Command="{Binding LoadProductsCommand}" Margin="8,0,0,0" />
+            </Grid>
+            <ComboBox ItemsSource="{Binding Products}" SelectedItem="{Binding SelectedProduct}" HorizontalAlignment="Stretch" />
+            <TextBox Text="{Binding UnlistedProductId}" PlaceholderText="…or a product ID not confirmed by HCG (recorded as unverified; no owner or publisher)" />
+            <TextBlock Classes="muted" Text="{Binding ProductNote}" />
+          </StackPanel>
+        </Border>
+
+        <!-- 4. Entitlements and preview -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="4 · ENTITLEMENTS AND SIGNING PREVIEW" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBox Text="{Binding EntitlementsPath}" PlaceholderText="The app's own entitlements plist (none: signed without entitlements)" />
+              <Button Grid.Column="1" Content="Choose plist…" Command="{Binding ChooseEntitlementsCommand}" Margin="8,0,0,0" />
+            </Grid>
+            <CheckBox IsChecked="{Binding EntitlementsReviewed}" Content="I reviewed these entitlements (exactly these are signed into the app)" />
+            <Button Content="Preview" Command="{Binding PreviewCommand}" />
+            <ItemsControl ItemsSource="{Binding PreviewLines}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <SelectableTextBlock Classes="mono" Text="{Binding}" Margin="0,1" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+
+        <!-- 5. Sign -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="5 · SIGN, PACKAGE, VERIFY (NOTARIZE ONLY WHEN ASKED)" />
+            <Grid ColumnDefinitions="Auto,*">
+              <TextBlock Text="Output folder" VerticalAlignment="Center" Margin="0,0,10,0" />
+              <TextBox Grid.Column="1" Text="{Binding OutputDirectory}" />
+            </Grid>
+            <CheckBox IsChecked="{Binding MakePkg}" Content="Also make an installer package (.pkg)" />
+            <ComboBox ItemsSource="{Binding InstallerIdentities}" SelectedItem="{Binding SelectedInstaller}" HorizontalAlignment="Stretch" IsVisible="{Binding MakePkg}" />
+            <CheckBox IsChecked="{Binding MakeDmg}" Content="Also make a disk image (.dmg)" />
+            <CheckBox IsChecked="{Binding Notarize}" IsEnabled="{Binding !IsTest}" Content="Notarize and staple with Apple (explicit request; uses your notarytool keychain profile)" />
+            <TextBox Text="{Binding NotaryProfile}" PlaceholderText="Keychain profile name (xcrun notarytool store-credentials …)" IsVisible="{Binding Notarize}" />
+            <TextBlock Classes="muted" Text="{Binding NotaryResult}" />
+            <UniformGrid Columns="3">
+              <TextBox Text="{Binding ReleaseVersion}" PlaceholderText="Release version" Margin="0,0,6,0" />
+              <TextBox Text="{Binding BuildNumber}" PlaceholderText="Build number" Margin="0,0,6,0" />
+              <TextBox Text="{Binding SourceRepository}" PlaceholderText="Source checkout (for the commit)" />
+            </UniformGrid>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Content="Sign" Command="{Binding SignCommand}" IsEnabled="{Binding CanSign}" />
+              <Button Content="Cancel" Command="{Binding CancelCommand}" />
+              <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Width="160" />
+            </StackPanel>
+            <ItemsControl ItemsSource="{Binding Steps}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <SelectableTextBlock Classes="mono" Text="{Binding}" Margin="0,1" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+
+        <!-- 6. Results -->
+        <Border Classes="card" IsVisible="{Binding HasResult}">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="6 · ARTIFACTS, SIGNER, PROVENANCE, RELEASE PASSPORTS" />
+            <Border Classes="test" IsVisible="{Binding ResultIsTest}">
+              <TextBlock Foreground="#FFD27A" TextWrapping="Wrap" Text="TEST SIGNATURE — not for distribution." />
+            </Border>
+            <ItemsControl ItemsSource="{Binding Files}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="local:FileRow">
+                  <StackPanel Margin="0,3">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                    <SelectableTextBlock Classes="mono" Text="{Binding Sha256}" />
+                    <TextBlock Classes="muted" Text="{Binding Size}" />
+                    <TextBlock Classes="muted" Text="{Binding Passport, StringFormat='Release Passport: {0}'}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <SelectableTextBlock Classes="mono" Text="{Binding SignerSummary}" />
+            <SelectableTextBlock Classes="mono" Text="{Binding ResultSummary}" />
+          </StackPanel>
+        </Border>
+
+        <!-- 7. Ship to Store -->
+        <Border Classes="card" IsVisible="{Binding HasResult}">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h" Text="7 · SHIP TO STORE (PRIVATE DRAFT; NEVER PUBLISHED FROM HERE)" />
+            <Button Content="Prepare Store handoff" Command="{Binding PrepareHandoffCommand}" />
+            <SelectableTextBlock Classes="mono" Text="{Binding HandoffSummary}" />
+            <Button Content="Ship to Store (private draft)" Command="{Binding ShipToStoreCommand}" IsVisible="{Binding HasHandoff}" />
+            <SelectableTextBlock Classes="mono" Text="{Binding ReceiptSummary}" />
+            <Button Content="Open in Store Control Center" Command="{Binding OpenControlCenterCommand}" IsVisible="{Binding ControlCenterUrl, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+
+      <Border Classes="card">
+        <StackPanel Spacing="6">
+          <TextBlock Classes="h" Text="EXECUTABLE MAKER LOG" />
+          <SelectableTextBlock Classes="mono" Text="{Binding Log}" MaxHeight="320" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</Window>
