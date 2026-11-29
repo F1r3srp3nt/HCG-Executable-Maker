@@ -185,7 +185,7 @@ public sealed class SigningStudioClientTests : IDisposable
         var c = MakerLocator.Candidates("/chosen/HCGExecutableMaker", n => n == MakerLocator.EnvironmentVariable ? "/env/HCGExecutableMaker" : null, home, mac: true, windows: false);
         Assert.Equal("/chosen/HCGExecutableMaker", c[0].Path);
         Assert.Equal("/env/HCGExecutableMaker", c[1].Path);
-        Assert.Contains(c, x => x.Path == "/Applications/HCG Executable Maker.app/Contents/MacOS/HCGExecutableMaker");
+        Assert.Contains(c, x => x.Path == Path.Combine("/Applications", "HCG Executable Maker.app", "Contents", "MacOS", "HCGExecutableMaker"));
         Assert.Contains(c, x => x.Path == Path.Combine(build, "Contents", "MacOS", "HCGExecutableMaker") && x.Source.StartsWith("local build", StringComparison.Ordinal));
     }
 
