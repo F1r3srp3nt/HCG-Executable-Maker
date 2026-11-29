@@ -648,7 +648,7 @@ jobs:
           PY
           "$STUDIO" --version
           "$STUDIO" --headless-slice --maker "$MAKER" --app "$OUT/ci/Hello Avalonia.app" --entitlements "$OUT/app.entitlements" \
-            --out "$OUT/studio" --product hcg-signing-studio-slice --version 1.2.0 --build 7 2>&1 | tee "$OUT/studio-slice.log"
+            --out "$OUT/studio" --product hcg-signing-studio-slice --release-version 1.2.0 --build-number 7 2>&1 | tee "$OUT/studio-slice.log"
           grep -F "Vertical slice: all checks passed" "$OUT/studio-slice.log" >/dev/null
           # Independent checks of what the slice produced (not Studio's or Maker's word for it).
           SIGNED="$(find "$OUT/studio" -maxdepth 1 -name '*.app' -type d | head -1)"

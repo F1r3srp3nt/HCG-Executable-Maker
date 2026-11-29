@@ -142,7 +142,7 @@ Point Studio at the Maker you just built (`src/HCG.ExecutableMaker.App/bin/Relea
 `tools/build-local-mac.sh` build. The same slice CI runs:
 
 ```
-HCGSigningStudio --headless-slice --maker <HCGExecutableMaker> --app <X.app> --entitlements <plist> --out <dir> --version <app version> --build <n>
+HCGSigningStudio --headless-slice --maker <HCGExecutableMaker> --app <X.app> --entitlements <plist> --out <dir> --release-version <app version> --build-number <n>
 ```
 
 ## A future HCG release attestation (design note, not implemented)
