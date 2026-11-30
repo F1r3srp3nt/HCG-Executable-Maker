@@ -16,7 +16,7 @@ public sealed class ZipAppLocatorTests : IDisposable
 
     private string App(string relative, bool info = true)
     {
-        var app = Path.Combine(Root, relative);
+        var app = Path.Combine([Root, .. relative.Split('/')]);   // native separators, as the locator returns them (Windows too)
         Directory.CreateDirectory(Path.Combine(app, "Contents", "MacOS"));
         if (info) File.WriteAllText(Path.Combine(app, "Contents", "Info.plist"), "<plist/>");
         return app;
