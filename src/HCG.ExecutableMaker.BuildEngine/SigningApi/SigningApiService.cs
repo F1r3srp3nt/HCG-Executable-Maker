@@ -119,9 +119,10 @@ public sealed class SigningApiService(IProcessRunner runner, string logsDirector
                         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                         e.ExtractToFile(target, overwrite: true);
                     }
-                var apps = Directory.EnumerateDirectories(staging, "*.app", SearchOption.AllDirectories).Where(d => !Path.GetDirectoryName(d)!.EndsWith(".app", StringComparison.Ordinal)).ToList();
-                if (apps.Count != 1) return new JsonObject { ["input"] = r.Input, ["problem"] = $"The ZIP holds {apps.Count} .app bundles; exactly one is needed." };
-                app = apps[0];
+                // The same rule as signing: the app at the top or inside one enclosing folder; never a helper inside a bundle.
+                var found = ZipAppLocator.Locate(staging, Path.GetFileName(r.Input));
+                if (found.App is null) return new JsonObject { ["input"] = r.Input, ["problem"] = found.Problem };
+                app = found.App;
             }
             var facts = MacAppFacts.Read(app);
             var o = new JsonObject

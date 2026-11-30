@@ -703,6 +703,86 @@ jobs:
           cat "$OUT/sign-zip.log"
           grep "All steps passed." "$OUT/sign-zip.log" >/dev/null
 
+      - name: Application picker on this Mac (the real AppKit panel; paths with spaces and Unicode) and ZIPs with the app inside an enclosing folder
+        shell: bash
+        run: |
+          set -euo pipefail
+          maker() { dotnet src/HCG.ExecutableMaker.App/bin/Release/net10.0/HCGExecutableMaker.dll --mac-sign-existing "$@"; }
+          D="$OUT/Ålesund Nedlastinger – Ünïcødé"; mkdir -p "$D/plain folder" "$OUT/screens"; echo x > "$D/plain file.txt"
+          ditto "$OUT/ci/Hello Avalonia.app" "$D/Hello Avalonia.app"
+          dotnet build tools/ui-driver -c Release -v q
+          # The panel the app shows for "Choose .app…", Xcode and the Signing Doctor: configuration read back from AppKit,
+          # which items it allows, then shown for real and answered by AppKit's own OK (app chosen) and Cancel.
+          (sleep 2; screencapture -x "$OUT/screens/package-picker.png" || true) &
+          dotnet tools/ui-driver/bin/Release/net10.0/hcg-ui-driver.dll --package-picker-selftest \
+            --app "$D/Hello Avalonia.app" --folder "$D/plain folder" --file "$D/plain file.txt" --show-panel \
+            --picked-out "$OUT/picked-path.txt" --screens "$OUT/screens" 2>&1 | tee "$OUT/package-picker.log"
+          wait
+          grep -F "Package picker check: all checks passed." "$OUT/package-picker.log" >/dev/null
+          # The path exactly as the panel returned it (AppKit's Unicode form) goes through Maker's inspection and signing.
+          P="$(cat "$OUT/picked-path.txt")"; echo "picked: $P"
+          check() { if eval "$2"; then echo "✓ $1"; else echo "::error::$1"; exit 1; fi; }
+          dotnet src/HCG.ExecutableMaker.App/bin/Release/net10.0/HCGExecutableMaker.dll --mac-signing-doctor "$P" > "$OUT/picked-doctor.log" 2>&1 || true
+          cat "$OUT/picked-doctor.log"
+          check "the Signing Doctor read the picked app" 'grep -F "org.example.helloavalonia" "$OUT/picked-doctor.log" >/dev/null'
+          maker --app "$P" --out "$D/signed picked" --test --entitlements "$OUT/app.entitlements" --confirm-entitlements > "$OUT/sign-picked.log" 2>&1 || { cat "$OUT/sign-picked.log"; exit 1; }
+          check "the picked app was inspected and TEST-signed through the returned path" 'grep "All steps passed." "$OUT/sign-picked.log" >/dev/null'
+          check "the signed copy of the picked app verifies" 'codesign --verify --deep --strict "$D/signed picked/Hello Avalonia.app"'
+          # Finder's Compress on a distribution folder: "<name>-<version>-osx-arm64/Hello Avalonia.app" beside a README (and __MACOSX).
+          F="$OUT/finder/Hello Avalonia-1.2.0-osx-arm64"; mkdir -p "$F"
+          ditto "$OUT/ci/Hello Avalonia.app" "$F/Hello Avalonia.app"; echo "Hello Avalonia 1.2.0" > "$F/README.txt"
+          Z="$D/Hello Avalonia-1.2.0-osx-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$F" "$Z"
+          (cd "$D" && shasum -a 256 "Hello Avalonia-1.2.0-osx-arm64.zip") > "$D/SHA256SUMS.txt"
+          shasum -a 256 "$Z" > "$OUT/enclosed-before.txt"
+          maker --app "$Z" --input-checksums "$D/SHA256SUMS.txt" --out "$D/signed enclosed" --test --entitlements "$OUT/app.entitlements" \
+            --confirm-entitlements > "$OUT/sign-enclosed.log" 2>&1 || { cat "$OUT/sign-enclosed.log"; exit 1; }
+          cat "$OUT/sign-enclosed.log"
+          grep "All steps passed." "$OUT/sign-enclosed.log" >/dev/null
+          # (check uses if/else, not &&: a failing && list does not stop a set -e script)
+          check "the app inside the enclosing folder was found" 'grep -F "inside the enclosing folder \"Hello Avalonia-1.2.0-osx-arm64\"" "$OUT/sign-enclosed.log" >/dev/null'
+          check "the original ZIP is unchanged" 'shasum -a 256 -c "$OUT/enclosed-before.txt"'
+          check "the signed copy verifies" 'codesign --verify --deep --strict "$D/signed enclosed/Hello Avalonia.app"'
+          # Two apps in one ZIP: refused with what it holds; nothing is written.
+          T="$OUT/two/Hello Avalonia-1.2.0"; mkdir -p "$T"
+          ditto "$OUT/ci/Hello Avalonia.app" "$T/Hello Avalonia.app"; ditto "$OUT/ci/Hello Avalonia.app" "$T/Hello Avalonia Beta.app"
+          ditto -c -k --keepParent "$T" "$OUT/two.zip"
+          set +e; maker --app "$OUT/two.zip" --out "$OUT/refused-two" --test --entitlements "$OUT/app.entitlements" --confirm-entitlements > "$OUT/refusal-two-apps.log" 2>&1; rc=$?; set -e
+          cat "$OUT/refusal-two-apps.log"
+          check "a ZIP with two apps is refused (exit $rc)" '[ "$rc" -ne 0 ] && grep -F "holds 2 apps" "$OUT/refusal-two-apps.log" >/dev/null'
+          if [ -e "$OUT/refused-two" ] && [ -n "$(find "$OUT/refused-two" -type f)" ]; then echo "::error::the refused run wrote files"; exit 1; fi
+
+      - name: The published HCG Mail ZIP (v1.0.0-beta.1-macos-arm64, public release asset) — imported with the real ditto, inspected, and refused for signing by the unchanged layout check
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The exact file a person downloads, checked against the digest GitHub publishes for it. Read-only: nothing is
+          # published or uploaded. A failed download fails this step (a skipped check is not a passed one).
+          M="$OUT/hcg-mail"; mkdir -p "$M"; Z="$M/HCG.Mail.app.zip"
+          curl -fsSL --retry 3 -o "$Z" "https://github.com/F1r3srp3nt/HCG-Mail/releases/download/v1.0.0-beta.1-macos-arm64/HCG.Mail.app.zip"
+          echo "72029dbd965e4d9cda1f429b55552810eb15a71fc1b0e34cfc42d4fd79610a91  HCG.Mail.app.zip" > "$M/SHA256SUMS.txt"
+          (cd "$M" && shasum -a 256 -c SHA256SUMS.txt)
+          zipinfo -1 "$Z" | tee "$OUT/hcg-mail-zip-layout.txt"
+          shasum -a 256 "$Z" > "$OUT/hcg-mail-before.txt"
+          set +e
+          dotnet src/HCG.ExecutableMaker.App/bin/Release/net10.0/HCGExecutableMaker.dll --mac-sign-existing --app "$Z" --input-checksums "$M/SHA256SUMS.txt" \
+            --out "$M/out" --test --entitlements "$OUT/app.entitlements" --confirm-entitlements > "$OUT/hcg-mail-zip.log" 2>&1; rc=$?
+          set -e
+          cat "$OUT/hcg-mail-zip.log"; echo "exit code $rc"
+          check() { if eval "$2"; then echo "✓ $1"; else echo "::error::$1"; exit 1; fi; }
+          check "the published checksum matched" 'grep -F "Published checksum — HCG.Mail.app.zip matches" "$OUT/hcg-mail-zip.log" >/dev/null'
+          check "the app was found at the top of the archive and extracted" 'grep -F "extracted HCG Mail.app (at the top of the archive" "$OUT/hcg-mail-zip.log" >/dev/null'
+          # This release has debug symbols (.pdb) in Contents/MacOS. They cannot keep a signature through a ZIP, so the
+          # existing layout check refuses to sign it, before anything is copied. That refusal is kept, not bypassed.
+          check "signing is refused because Contents/MacOS holds .pdb files (exit $rc)" '[ "$rc" -ne 0 ] && grep -F "Contents/MacOS holds files that are not code" "$OUT/hcg-mail-zip.log" >/dev/null && grep -F "HCGMail.pdb" "$OUT/hcg-mail-zip.log" >/dev/null'
+          check "nothing was written for the refused run" '[ ! -e "$M/out" ] || [ -z "$(find "$M/out" -type f)" ]'
+          check "the original ZIP is unchanged" 'shasum -a 256 -c "$OUT/hcg-mail-before.txt"'
+          # Read-only inspection of the app inside, as a person sees it after extracting the ZIP.
+          rm -rf "$M/x"; ditto -x -k "$Z" "$M/x"
+          dotnet src/HCG.ExecutableMaker.App/bin/Release/net10.0/HCGExecutableMaker.dll --mac-signing-doctor "$M/x/HCG Mail.app" > "$OUT/hcg-mail-doctor.log" 2>&1 || true
+          cat "$OUT/hcg-mail-doctor.log"
+          check "the Signing Doctor read HCG Mail (com.hakmicapitalgroup.hcgmail)" 'grep -F "com.hakmicapitalgroup.hcgmail" "$OUT/hcg-mail-doctor.log" >/dev/null'
+
       - name: Verify with Apple's own tools — input unchanged, every Mach-O hardened, entitlements exact, package without scripts, passports describe the files
         shell: bash
         run: |
@@ -787,6 +867,7 @@ jobs:
             ${{ env.OUT }}/signed/*.txt
             ${{ env.OUT }}/*.log
             ${{ env.OUT }}/*.txt
+            ${{ env.OUT }}/screens/*.png
           if-no-files-found: warn
 
   windows-installer:

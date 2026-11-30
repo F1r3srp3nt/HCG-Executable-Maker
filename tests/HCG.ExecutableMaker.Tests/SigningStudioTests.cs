@@ -148,6 +148,34 @@ public sealed class SigningApiTests : IDisposable
         Assert.Null((string?)o["problem"]);
         Assert.Empty(Directory.EnumerateDirectories(_t.Path, "hcg-signing-inspect-*")); // staging removed
     }
+
+    [Fact]
+    public async Task Inspect_finds_the_app_inside_an_enclosing_folder_and_refuses_an_ambiguous_ZIP()
+    {
+        var (_, zip) = SignedOutput(test: true, ready: false);
+        var staged = _t.Combine("stage", "Demo.app");
+        var root = _t.Combine("finder");
+        foreach (var f in Directory.EnumerateFiles(staged, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(root, "Demo 1.0 – Ünïcødé", "Demo.app", Path.GetRelativePath(staged, f));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(f, target);
+        }
+        var enclosed = _t.Combine("in", "Demo 1.0.zip");
+        Directory.CreateDirectory(Path.GetDirectoryName(enclosed)!);
+        ZipFile.CreateFromDirectory(root, enclosed);
+        var o = await Api().InspectAsync(new InspectRequest(enclosed), CancellationToken.None);
+        Assert.Null((string?)o["problem"]);
+        Assert.Equal("com.example.demo", (string?)o["bundleIdentifier"]);
+
+        Directory.Move(Path.Combine(root, "Demo 1.0 – Ünïcødé", "Demo.app"), Path.Combine(root, "Demo.app"));
+        ZipFile.ExtractToDirectory(zip, Path.Combine(root, "Second"));
+        var ambiguous = _t.Combine("in", "Two.zip");
+        ZipFile.CreateFromDirectory(root, ambiguous);
+        var two = await Api().InspectAsync(new InspectRequest(ambiguous), CancellationToken.None);
+        Assert.Contains("holds 2 apps", (string?)two["problem"]);
+        Assert.Empty(Directory.EnumerateDirectories(_t.Path, "hcg-signing-inspect-*"));
+    }
 }
 
 /// <summary>Signing Studio's client side: finding Maker, compatibility, trust, and starting it without a shell.</summary>

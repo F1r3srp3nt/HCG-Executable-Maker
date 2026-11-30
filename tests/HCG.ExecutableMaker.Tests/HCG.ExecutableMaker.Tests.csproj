@@ -18,6 +18,10 @@
     <ProjectReference Include="..\..\src\HCG.SigningStudio.Core\HCG.SigningStudio.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The application picker's routing (no UI dependencies); the AppKit panel is checked by macOS CI. -->
+    <Compile Include="..\..\src\HCG.ExecutableMaker.App\Services\MacPackagePicker.cs" Link="Linked\MacPackagePicker.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

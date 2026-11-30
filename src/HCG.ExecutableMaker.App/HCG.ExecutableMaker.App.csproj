@@ -28,4 +28,8 @@
     <ProjectReference Include="..\HCG.Impactor\HCG.Impactor.csproj" />
     <ProjectReference Include="..\HCG.Signing.Contract\HCG.Signing.Contract.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The UI driver's macOS package-picker check drives the real AppKit panel (MacPackagePicker internals). -->
+    <InternalsVisibleTo Include="hcg-ui-driver" />
+  </ItemGroup>
 </Project>

@@ -499,11 +499,36 @@ public sealed class ExistingAppDistributionTests : IDisposable
         Assert.Empty(Directory.EnumerateFileSystemEntries(TempRoot));                       // the extracted input is removed
     }
 
+    [Fact]
+    public async Task A_ZIP_with_the_app_inside_an_enclosing_distribution_folder_is_signed_from_that_app_and_left_unchanged()
+    {
+        // Finder's Compress on the package-desktop folder: "HCG Mail-1.0.0-osx-arm64/HCG Mail.app" beside a README.
+        var root = _t.Combine("finder");
+        FakeMacCopy(MailLikeApp(), Path.Combine(root, "HCG Mail-1.0.0-osx-arm64", "HCG Mail.app"));
+        File.WriteAllText(Path.Combine(root, "HCG Mail-1.0.0-osx-arm64", "README.txt"), "HCG Mail");
+        var zip = _t.Combine("down load", "HCG Mail-1.0.0-osx-arm64.zip");
+        Directory.CreateDirectory(Path.GetDirectoryName(zip)!);
+        System.IO.Compression.ZipFile.CreateFromDirectory(root, zip);
+        var zipSha = await Checksums.Sha256FileAsync(zip);
+        var sums = _t.Write("down load/SHA256SUMS.txt", $"{zipSha}  HCG Mail-1.0.0-osx-arm64.zip\n");
+
+        var result = await Service(new FakeMac()).RunAsync(Request(zip, r => r with { InputChecksums = sums }), Keychain, _ => { }, CancellationToken.None);
+
+        Assert.True(result.Succeeded, Fail(result));
+        Assert.Contains(result.Steps, s => s is { Name: "Published checksum", Status: VerificationStatus.Passed });
+        Assert.Contains(result.Steps, s => s is { Name: "Input", Status: VerificationStatus.Passed }
+                                           && s.Detail.Contains("inside the enclosing folder \"HCG Mail-1.0.0-osx-arm64\"", StringComparison.Ordinal));
+        Assert.Equal(_t.Combine("out", "HCG Mail.app"), result.SignedApp);
+        Assert.Equal(zipSha, await Checksums.Sha256FileAsync(zip));                          // the original ZIP is unchanged
+        Assert.Empty(Directory.EnumerateFileSystemEntries(TempRoot));
+    }
+
     [Theory]
     [InlineData("mismatch", "this is not the file that was published")]
     [InlineData("unlisted", "does not list HCG Mail.app.zip")]
     [InlineData("not-a-zip", "could not extract")]
     [InlineData("two-apps", "holds 2 apps")]
+    [InlineData("portable", "holds no .app bundle")]
     public async Task A_bad_ZIP_input_stops_before_anything_is_signed_and_leaves_no_staging_folder(string scenario, string expected)
     {
         string zip;
@@ -521,6 +546,14 @@ public sealed class ExistingAppDistributionTests : IDisposable
                 zip = _t.Combine("download", "HCG Mail.app.zip");
                 Directory.CreateDirectory(Path.GetDirectoryName(zip)!);
                 System.IO.Compression.ZipFile.CreateFromDirectory(root, zip);
+                break;
+            case "portable":
+                // Maker's portable ZIP of a build: the executable and libraries in a folder, no bundle.
+                var bin = _t.Combine("portable", "HCG Mail-1.0.0-osx-arm64");
+                FakeMacCopy(Path.Combine(MailLikeApp(), "Contents", "MacOS"), bin);
+                zip = _t.Combine("download", "HCG Mail-1.0.0-osx-arm64.zip");
+                Directory.CreateDirectory(Path.GetDirectoryName(zip)!);
+                System.IO.Compression.ZipFile.CreateFromDirectory(_t.Combine("portable"), zip);
                 break;
             default:
                 zip = ZipOf(MailLikeApp());

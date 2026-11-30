@@ -2,6 +2,40 @@
 
 All notable changes to HCG Executable Maker. Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] — macOS: apps can be chosen in the picker again; signing ZIPs with an enclosing folder
+
+### Fixed
+- **Choose .app… greyed out every app on macOS** (Sign an existing app, the Signing Doctor, the passport app, Toolchains ›
+  Xcode, Mobile Build Studio's Mac app and `.xcodeproj` pickers).
+  - Cause, in Avalonia 12.1.4's macOS file dialog: `Patterns = ["*.app"]` becomes `[UTType typeWithFilenameExtension:@"app"]`,
+    which is `com.apple.application-file` (a flat-file application; checked on macOS by CI). No bundle conforms to it, and it
+    replaces the `com.apple.application-bundle` type. Even an enabled bundle
+    would be dropped, because the file dialog returns files only and a bundle is a directory.
+  - Fix: these pickers use AppKit's `NSOpenPanel` directly (`MacPackagePicker`). It chooses files only, shows packages as
+    single items and allows exactly the package type. Cancel keeps the previous selection. The path is used exactly as AppKit
+    returns it (spaces and Unicode intact, its normalization unchanged, so the chosen item stays reachable on any volume). Typing or pasting a path still works.
+  - Fallback: the folder picker, if the panel cannot be shown (macOS 10.15, or the type is not declared). Windows and Linux
+    are unchanged.
+- **A signing ZIP may hold the app inside one enclosing folder** (Finder's Compress on `HCG Mail-1.0.0-osx-arm64/`), up
+  to two levels deep (`ZipAppLocator`, used by Sign an existing app and hcg-signing/1 inspect).
+  - Helper apps inside a bundle are never candidates; symbolic links, `__MACOSX` and hidden folders are skipped.
+  - A ZIP with two apps is refused and names both. A portable build folder (an executable without a bundle) and a ZIP inside
+    the ZIP (a downloaded GitHub Actions artifact) are each explained.
+  - The checksum check of the original ZIP, the per-run staging folder and the unchanged-input checks are as before.
+
+### Tests
+- Picker routing and path handling. ZIP layouts: top level, enclosing folder (spaces, Unicode), nested helpers, two apps,
+  portable folder, ZIP in a ZIP, symbolic links, missing Info.plist. An enclosing-folder ZIP signed through the engine.
+  Inspect of enclosing-folder and ambiguous ZIPs.
+- macOS CI (`macos-sign-existing`):
+  - `hcg-ui-driver --package-picker-selftest` checks the real AppKit panel: its configuration read back, an app allowed and
+    a plain folder or file not, and the root cause. The panel is then shown and operated with System Events keystrokes:
+    ⌘⇧G, a path with spaces and Unicode, Return, then Open; and Escape. The panel runs out of process, so no in-process call
+    can choose for it. The returned path is then inspected (Signing Doctor) and TEST-signed by Maker.
+  - A Finder-style enclosing-folder ZIP signed with the real `ditto`, and a ZIP with two apps refused.
+  - The published HCG Mail ZIP, checked against its digest: imported (app found at the top), inspected, and refused for
+    signing by the unchanged layout check, because its `Contents/MacOS` holds `.pdb` files.
+
 ## [Unreleased] — HCG Signing Studio (foundation) on Executable Maker's signing engine: hcg-signing/1
 
 ### Added
