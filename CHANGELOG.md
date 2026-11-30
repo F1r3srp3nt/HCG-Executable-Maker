@@ -12,8 +12,8 @@ All notable changes to HCG Executable Maker. Format based on [Keep a Changelog](
     replaces the `com.apple.application-bundle` type. Even an enabled bundle
     would be dropped, because the file dialog returns files only and a bundle is a directory.
   - Fix: these pickers use AppKit's `NSOpenPanel` directly (`MacPackagePicker`). It chooses files only, shows packages as
-    single items and allows exactly the package type. Cancel keeps the previous selection. Paths with spaces and Unicode come
-    back intact, in NFC (AppKit returns NFD), so they equal a typed path. Typing or pasting a path still works.
+    single items and allows exactly the package type. Cancel keeps the previous selection. The path is used exactly as AppKit
+    returns it (spaces and Unicode intact, its normalization unchanged, so the chosen item stays reachable on any volume). Typing or pasting a path still works.
   - Fallback: the folder picker, if the panel cannot be shown (macOS 10.15, or the type is not declared). Windows and Linux
     are unchanged.
 - **A signing ZIP may hold the app inside one enclosing folder** (Finder's Compress on `HCG Mail-1.0.0-osx-arm64/`), up
@@ -29,10 +29,12 @@ All notable changes to HCG Executable Maker. Format based on [Keep a Changelog](
   Inspect of enclosing-folder and ambiguous ZIPs.
 - macOS CI (`macos-sign-existing`):
   - `hcg-ui-driver --package-picker-selftest` checks the real AppKit panel: its configuration read back, an app allowed and
-    a plain folder or file not, the root cause, and the panel shown and answered by AppKit's OK (app chosen, path with
-    spaces and Unicode) and Cancel.
+    a plain folder or file not, and the root cause. The panel is then shown and operated with System Events keystrokes:
+    ⌘⇧G, a path with spaces and Unicode, Return, then Open; and Escape. The panel runs out of process, so no in-process call
+    can choose for it. The returned path is then inspected (Signing Doctor) and TEST-signed by Maker.
   - A Finder-style enclosing-folder ZIP signed with the real `ditto`, and a ZIP with two apps refused.
-  - The published HCG Mail ZIP checked against its digest, with its layout recorded.
+  - The published HCG Mail ZIP, checked against its digest: imported (app found at the top), inspected, and refused for
+    signing by the unchanged layout check, because its `Contents/MacOS` holds `.pdb` files.
 
 ## [Unreleased] — HCG Signing Studio (foundation) on Executable Maker's signing engine: hcg-signing/1
 

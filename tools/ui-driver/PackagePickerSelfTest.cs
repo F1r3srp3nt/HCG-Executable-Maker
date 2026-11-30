@@ -1,5 +1,6 @@
-using System.Runtime.InteropServices;
+using System.Diagnostics;
 using HCG.ExecutableMaker.App.Services;
+using HCG.ExecutableMaker.Packaging.MacDistribution;
 using ObjC = HCG.ExecutableMaker.App.Services.MacPackagePicker.ObjC;
 
 namespace HCG.ExecutableMaker.UiDriver;
@@ -20,6 +21,7 @@ internal static class PackagePickerSelfTest
         var app = Path.GetFullPath(args["app"]);
         var folder = Path.GetFullPath(args["folder"]);
         var file = Path.GetFullPath(args["file"]);
+        var expectedId = MacAppFacts.Read(app).BundleIdentifier ?? "(none)";
         var failures = 0;
         void Check(bool ok, string what)
         {
@@ -54,25 +56,37 @@ internal static class PackagePickerSelfTest
             Check(!MacPackagePicker.Conforms(folder, MacPackagePicker.ApplicationBundle), $"a plain folder is not: {folder}");
             Check(!MacPackagePicker.Conforms(file, MacPackagePicker.ApplicationBundle), $"a plain file is not: {file}");
             var round = MacPackagePicker.RoundTrip(app);
-            Check(round == app, $"the path comes back unchanged through NSURL (spaces, Unicode): {round}");
+            Check(MacPackagePicker.SameText(round, app), $"the path comes back through NSURL as the same text (spaces, Unicode{(round == app ? "" : "; AppKit's form differs in normalization and is kept as is")}): {round}");
+            Check(round is not null && Opens(round, expectedId), $"that exact path opens the app and its Info.plist reads ({expectedId})");
             Check(MacPackagePicker.Normalize(app + "/") == app, "a trailing slash is removed");
 
             if (args.ContainsKey("show-panel"))
             {
-                // The real panel, run modally, answered by AppKit's own OK and Cancel actions (the buttons' actions).
+                // The real panel, run modally, operated with the keyboard the way a person does (System Events keystrokes:
+                // ⌘⇧G, the path, Return, Return to Open; Escape to cancel). The panel runs out of process on current macOS,
+                // so no in-process call can choose an item in it; nothing here does. A Cancel after 60 s ends a stuck panel.
                 var nsApp = ObjC.Send(ObjC.Class("NSApplication"), ObjC.Sel("sharedApplication"));
                 ObjC.SendVoid(nsApp, ObjC.Sel("setActivationPolicy:"), IntPtr.Zero);   // NSApplicationActivationPolicyRegular
                 ObjC.SendVoid(nsApp, ObjC.Sel("activateIgnoringOtherApps:"), true);
 
                 var shown = IntPtr.Zero;
-                var chosen = MacPackagePicker.Pick("Choose an app (CI: OK)", MacPackagePicker.ApplicationBundle, p => Answer(shown = p, select: app, pressOk: true));
+                Process? typist = null;
+                var chosen = MacPackagePicker.Pick("Choose an app (CI: typed path, Open)", MacPackagePicker.ApplicationBundle,
+                    p => { Guard(shown = p); typist = Keystrokes(open: app); });
                 Forget(shown);
-                Check(chosen.Outcome == MacPackagePicker.Outcome.Picked && chosen.Path == app,
-                    $"shown, the app chosen and OK pressed: {chosen.Outcome} {chosen.Path ?? chosen.Reason}");
+                Report(typist);
+                Check(chosen.Outcome == MacPackagePicker.Outcome.Picked && MacPackagePicker.SameText(chosen.Path, app),
+                    $"shown, the app's path typed and Open pressed: {chosen.Outcome} {chosen.Path ?? chosen.Reason}");
+                Check(chosen.Path is not null && Opens(chosen.Path, expectedId), "the path the panel returned opens the app and its Info.plist reads");
+                // AppKit's exact bytes, for the CI step that then inspects and signs the app through that path.
+                if (chosen.Path is not null && args.TryGetValue("picked-out", out var pickedOut))
+                    File.WriteAllText(pickedOut, chosen.Path, new System.Text.UTF8Encoding(false));
 
-                var cancelled = MacPackagePicker.Pick("Choose an app (CI: Cancel)", MacPackagePicker.ApplicationBundle, p => Answer(shown = p, select: app, pressOk: false));
+                var cancelled = MacPackagePicker.Pick("Choose an app (CI: Escape)", MacPackagePicker.ApplicationBundle,
+                    p => { Guard(shown = p); typist = Keystrokes(open: null); });
                 Forget(shown);
-                Check(cancelled.Outcome == MacPackagePicker.Outcome.Cancelled && cancelled.Path is null, $"Cancel returns nothing: {cancelled.Outcome}");
+                Report(typist);
+                Check(cancelled.Outcome == MacPackagePicker.Outcome.Cancelled && cancelled.Path is null, $"Escape cancels and returns nothing: {cancelled.Outcome}");
             }
         }
         finally { MacPackagePicker.PopPool(pool); }
@@ -81,69 +95,48 @@ internal static class PackagePickerSelfTest
         return failures == 0 ? 0 : 1;
     }
 
-    /// <summary>Drops the answers still scheduled for a panel that has closed (its guard Cancel would end the next panel).</summary>
+    /// <summary>The path reaches the bundle: it is a directory, and Maker's own Info.plist reader finds the expected identifier.</summary>
+    private static bool Opens(string path, string expectedId) =>
+        Directory.Exists(path) && MacAppFacts.Read(path) is { Problem: null } facts && facts.BundleIdentifier == expectedId;
+
+    /// <summary>Drops the Cancel still scheduled for a panel that has closed (it would end the next panel).</summary>
     private static void Forget(IntPtr panel)
     {
-        foreach (var target in new[] { panel, _probe })
-            if (target != IntPtr.Zero) ObjC.SendVoid(ObjC.Class("NSObject"), ObjC.Sel("cancelPreviousPerformRequestsWithTarget:"), target);
+        if (panel != IntPtr.Zero) ObjC.SendVoid(ObjC.Class("NSObject"), ObjC.Sel("cancelPreviousPerformRequestsWithTarget:"), panel);
     }
 
-    // A tiny Objective-C object whose tick: runs managed code inside the panel's modal run loop: it records what the panel
-    // has selected, then sends the panel's own ok: (or cancel:).
-    private delegate void TickFn(IntPtr self, IntPtr selector, IntPtr argument);
-    private static TickFn? _tickFn;
-    private static IntPtr _probe, _panel;
-    private static bool _pressOk;
-    private static string _selectionBeforeOk = "";
-
-    [DllImport("/usr/lib/libobjc.A.dylib")] private static extern IntPtr objc_allocateClassPair(IntPtr superclass, string name, nint extraBytes);
-    [DllImport("/usr/lib/libobjc.A.dylib")] private static extern void objc_registerClassPair(IntPtr cls);
-    [DllImport("/usr/lib/libobjc.A.dylib")] [return: MarshalAs(UnmanagedType.I1)] private static extern bool class_addMethod(IntPtr cls, IntPtr selector, IntPtr imp, string types);
-
-    private static IntPtr Probe()
+    /// <summary>A Cancel after 60 s from the panel's own run loop, so the check always ends.</summary>
+    private static void Guard(IntPtr panel)
     {
-        if (_probe != IntPtr.Zero) return _probe;
-        var cls = objc_allocateClassPair(ObjC.Class("NSObject"), "HCGPackagePickerProbe", 0);
-        _tickFn = Tick;
-        class_addMethod(cls, ObjC.Sel("tick:"), Marshal.GetFunctionPointerForDelegate(_tickFn), "v@:@");
-        objc_registerClassPair(cls);
-        return _probe = ObjC.Send(ObjC.Send(cls, ObjC.Sel("alloc")), ObjC.Sel("init"));
-    }
-
-    private static void Tick(IntPtr self, IntPtr selector, IntPtr argument)
-    {
-        _selectionBeforeOk = Selection(_panel);
-        Console.WriteLine($"  (the panel's selection {(_pressOk ? "before OK" : "before Cancel")}: {(_selectionBeforeOk.Length == 0 ? "none" : _selectionBeforeOk)})");
-        ObjC.SendVoid(_panel, ObjC.Sel(_pressOk ? "ok:" : "cancel:"), IntPtr.Zero);
-    }
-
-    private static string Selection(IntPtr panel)
-    {
-        var urls = ObjC.Send(panel, ObjC.Sel("URLs"));
-        var paths = new List<string>();
-        for (nuint i = 0; urls != IntPtr.Zero && i < ObjC.SendNUInt(urls, ObjC.Sel("count")); i++)
-            paths.Add(ObjC.ToManaged(ObjC.Send(ObjC.Send(urls, ObjC.Sel("objectAtIndex:"), i), ObjC.Sel("path"))) ?? "");
-        return string.Join(", ", paths);
-    }
-
-    /// <summary>
-    /// Opens the panel in the app's folder with the app named (directoryURL + nameFieldStringValue, AppKit's way of
-    /// preselecting an item), then answers from the panel's own run loop: OK, or Cancel.
-    /// </summary>
-    private static void Answer(IntPtr panel, string select, bool pressOk)
-    {
-        _panel = panel;
-        _pressOk = pressOk;
-        _selectionBeforeOk = "";
-        var folder = ObjC.Send(ObjC.Class("NSURL"), ObjC.Sel("fileURLWithPath:isDirectory:"), ObjC.NSString(Path.GetDirectoryName(select)!), (IntPtr)1);
-        ObjC.SendVoid(panel, ObjC.Sel("setDirectoryURL:"), folder);
-        ObjC.SendVoid(panel, ObjC.Sel("setNameFieldStringValue:"), ObjC.NSString(Path.GetFileName(select)));
         var modes = ObjC.Send(ObjC.Class("NSArray"), ObjC.Sel("array"));
         modes = ObjC.Send(modes, ObjC.Sel("arrayByAddingObject:"), ObjC.NSString("NSModalPanelRunLoopMode"));
         modes = ObjC.Send(modes, ObjC.Sel("arrayByAddingObject:"), ObjC.NSString("kCFRunLoopDefaultMode"));
-        var perform = ObjC.Sel("performSelector:withObject:afterDelay:inModes:");
-        ObjC.SendAfterDelay(Probe(), perform, ObjC.Sel("tick:"), IntPtr.Zero, 4, modes);
-        // A Cancel after that in any case, so the check ends even if OK did nothing (an item that is not allowed).
-        ObjC.SendAfterDelay(panel, perform, ObjC.Sel("cancel:"), IntPtr.Zero, 20, modes);
+        ObjC.SendAfterDelay(panel, ObjC.Sel("performSelector:withObject:afterDelay:inModes:"), ObjC.Sel("cancel:"), IntPtr.Zero, 60, modes);
+    }
+
+    /// <summary>
+    /// Types into the frontmost window (the panel) with System Events, as a person would: ⌘⇧G, the path, Return (the panel
+    /// goes to the item and selects it), Return (Open); or only Escape. The path is passed as an argument, never as script.
+    /// </summary>
+    private static Process Keystrokes(string? open)
+    {
+        var start = new ProcessStartInfo("/usr/bin/osascript") { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
+        string[] lines = open is null
+            ? ["on run argv", "delay 4", "tell application \"System Events\" to key code 53", "end run"]
+            : ["on run argv", "delay 4", "tell application \"System Events\"",
+               "keystroke \"g\" using {command down, shift down}", "delay 2",
+               "keystroke (item 1 of argv)", "delay 2", "key code 36", "delay 3", "key code 36",
+               "end tell", "end run"];
+        foreach (var line in lines) { start.ArgumentList.Add("-e"); start.ArgumentList.Add(line); }
+        start.ArgumentList.Add(open ?? "");
+        return Process.Start(start)!;
+    }
+
+    private static void Report(Process? typist)
+    {
+        if (typist is null) return;
+        if (!typist.WaitForExit(30_000)) { typist.Kill(); Console.WriteLine("  (keystrokes: osascript did not finish)"); return; }
+        var err = typist.StandardError.ReadToEnd().Trim();
+        Console.WriteLine($"  (keystrokes: osascript exit {typist.ExitCode}{(err.Length == 0 ? "" : ": " + err)})");
     }
 }

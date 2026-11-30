@@ -37,10 +37,24 @@ public sealed class MacPackagePickerTests
         Assert.Equal(expected, MacPackagePicker.Normalize(picked));
 
     [Fact]
-    public void A_decomposed_path_from_AppKit_equals_the_typed_one()
+    public void A_decomposed_path_from_AppKit_is_kept_as_returned_and_compares_equal_to_the_typed_one()
     {
         var typed = "/Users/ola/Ålesund – Ünïcødé/HCG Mail.app";
-        Assert.Equal(typed, MacPackagePicker.Normalize(typed.Normalize(System.Text.NormalizationForm.FormD) + "/"));
+        var fromAppKit = typed.Normalize(System.Text.NormalizationForm.FormD);
+        Assert.NotEqual(typed, fromAppKit);
+        Assert.Equal(fromAppKit, MacPackagePicker.Normalize(fromAppKit + "/"));      // the bytes that reach the item
+        Assert.True(MacPackagePicker.SameText(typed, MacPackagePicker.Normalize(fromAppKit)));
+        Assert.False(MacPackagePicker.SameText(typed, "/Users/ola/Alesund/HCG Mail.app"));
+    }
+
+    [Fact]
+    public void A_picked_Unicode_path_opens_the_item_on_this_file_system()
+    {
+        using var t = new TempDir();
+        var app = Directory.CreateDirectory(t.Combine("Ålesund – Ünïcødé", "Hello Avalonia.app", "Contents")).Parent!.FullName;
+        File.WriteAllText(Path.Combine(app, "Contents", "Info.plist"), "<plist/>");
+        var picked = MacPackagePicker.Normalize(app + "/")!;
+        Assert.True(File.Exists(Path.Combine(picked, "Contents", "Info.plist")));
     }
 
     [Theory]

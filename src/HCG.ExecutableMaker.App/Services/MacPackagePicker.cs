@@ -47,16 +47,22 @@ public static class MacPackagePicker
         RouteFor(packageType, OperatingSystem.IsMacOS(), OperatingSystem.IsMacOSVersionAtLeast(11));
 
     /// <summary>
-    /// A picked path without the trailing separator a directory URL carries (never shortened to nothing), in Unicode NFC.
-    /// AppKit returns paths decomposed (NFD: "Ø", "é" as base + combining mark); macOS file systems find either form, and NFC
-    /// is what a typed or pasted path holds, so the two compare equal.
+    /// A picked path without the trailing separator a directory URL carries (never shortened to nothing). Otherwise exactly
+    /// as AppKit returns it: its Unicode form (often decomposed, NFD) is not changed, because a volume that does not ignore
+    /// normalization (some network or exFAT volumes) would not find the item under another form. Compare paths with
+    /// <see cref="SameText"/>, never by rewriting them.
     /// </summary>
     public static string? Normalize(string? path)
     {
         if (string.IsNullOrEmpty(path)) return null;
         var trimmed = path.TrimEnd('/', Path.DirectorySeparatorChar);
-        return (trimmed.Length == 0 ? path : trimmed).Normalize(System.Text.NormalizationForm.FormC);
+        return trimmed.Length == 0 ? path : trimmed;
     }
+
+    /// <summary>Whether two paths are the same text up to Unicode normalization (a typed NFC path and AppKit's NFD one).</summary>
+    public static bool SameText(string? a, string? b) =>
+        a is not null && b is not null &&
+        string.Equals(a.Normalize(System.Text.NormalizationForm.FormC), b.Normalize(System.Text.NormalizationForm.FormC), StringComparison.Ordinal);
 
     /// <summary>Shows the panel. <see cref="Outcome.Unavailable"/> (with the reason) when this Mac cannot show it; then use the folder picker.</summary>
     public static (Outcome Outcome, string? Path, string? Reason) Pick(string title, string packageType) => Pick(title, packageType, null);
