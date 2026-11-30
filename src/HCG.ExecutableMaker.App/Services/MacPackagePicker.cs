@@ -9,8 +9,8 @@ namespace HCG.ExecutableMaker.App.Services;
 /// </para>
 /// <list type="number">
 /// <item><b>Greyed out.</b> A pattern <c>*.app</c> becomes <c>[UTType typeWithFilenameExtension:@"app"]</c>, which only looks for
-/// types conforming to <c>public.data</c>. An app bundle is a package (a directory), so the result is a dynamic data type no
-/// bundle conforms to, and the panel disables every app. The pattern also wins over <c>AppleUniformTypeIdentifiers</c>, which
+/// types conforming to <c>public.data</c>: it is <c>com.apple.application-file</c> (a flat-file application), which an app
+/// bundle (a package, i.e. a directory) does not conform to, so the panel disables every app (checked on macOS by CI). The pattern also wins over <c>AppleUniformTypeIdentifiers</c>, which
 /// are then not used at all.</item>
 /// <item><b>Dropped.</b> Even an enabled bundle would not come back: the file picker keeps only <c>IStorageFile</c> results, and
 /// a bundle is a directory, so it becomes a folder item that is filtered out.</item>
@@ -46,12 +46,16 @@ public static class MacPackagePicker
     public static Route RouteForThisComputer(string? packageType) =>
         RouteFor(packageType, OperatingSystem.IsMacOS(), OperatingSystem.IsMacOSVersionAtLeast(11));
 
-    /// <summary>A picked path without the trailing separator a directory URL carries (never shortened to nothing).</summary>
+    /// <summary>
+    /// A picked path without the trailing separator a directory URL carries (never shortened to nothing), in Unicode NFC.
+    /// AppKit returns paths decomposed (NFD: "Ø", "é" as base + combining mark); macOS file systems find either form, and NFC
+    /// is what a typed or pasted path holds, so the two compare equal.
+    /// </summary>
     public static string? Normalize(string? path)
     {
         if (string.IsNullOrEmpty(path)) return null;
         var trimmed = path.TrimEnd('/', Path.DirectorySeparatorChar);
-        return trimmed.Length == 0 ? path : trimmed;
+        return (trimmed.Length == 0 ? path : trimmed).Normalize(System.Text.NormalizationForm.FormC);
     }
 
     /// <summary>Shows the panel. <see cref="Outcome.Unavailable"/> (with the reason) when this Mac cannot show it; then use the folder picker.</summary>

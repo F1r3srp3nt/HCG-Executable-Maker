@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using HCG.ExecutableMaker.App.Services;
 using ObjC = HCG.ExecutableMaker.App.Services.MacPackagePicker.ObjC;
 
@@ -36,7 +37,7 @@ internal static class PackagePickerSelfTest
 
             // Root cause: what Avalonia 12.1.4 sends to the panel for Patterns = ["*.app"].
             var (derived, bundleConforms) = MacPackagePicker.AvaloniaExtensionType("app");
-            Check(!bundleConforms, $"root cause: [UTType typeWithFilenameExtension:@\"app\"] is {derived ?? "(none)"}, which an app bundle does not conform to (so Avalonia's picker greys apps out)");
+            Check(!bundleConforms, $"root cause: [UTType typeWithFilenameExtension:@\"app\"] is {derived ?? "(none)"}, a flat-file type an app bundle does not conform to (so Avalonia's picker greys apps out)");
 
             ObjC.Send(ObjC.Class("NSApplication"), ObjC.Sel("sharedApplication"));
             var (panel, reason) = MacPackagePicker.CreatePanel("Choose an app (CI)", MacPackagePicker.ApplicationBundle);
@@ -64,12 +65,12 @@ internal static class PackagePickerSelfTest
                 ObjC.SendVoid(nsApp, ObjC.Sel("activateIgnoringOtherApps:"), true);
 
                 var shown = IntPtr.Zero;
-                var chosen = MacPackagePicker.Pick("Choose an app (CI: OK)", MacPackagePicker.ApplicationBundle, p => Answer(shown = p, select: app, okAfter: 3));
+                var chosen = MacPackagePicker.Pick("Choose an app (CI: OK)", MacPackagePicker.ApplicationBundle, p => Answer(shown = p, select: app, pressOk: true));
                 Forget(shown);
                 Check(chosen.Outcome == MacPackagePicker.Outcome.Picked && chosen.Path == app,
                     $"shown, the app chosen and OK pressed: {chosen.Outcome} {chosen.Path ?? chosen.Reason}");
 
-                var cancelled = MacPackagePicker.Pick("Choose an app (CI: Cancel)", MacPackagePicker.ApplicationBundle, p => Answer(shown = p, select: app, okAfter: null));
+                var cancelled = MacPackagePicker.Pick("Choose an app (CI: Cancel)", MacPackagePicker.ApplicationBundle, p => Answer(shown = p, select: app, pressOk: false));
                 Forget(shown);
                 Check(cancelled.Outcome == MacPackagePicker.Outcome.Cancelled && cancelled.Path is null, $"Cancel returns nothing: {cancelled.Outcome}");
             }
@@ -83,20 +84,66 @@ internal static class PackagePickerSelfTest
     /// <summary>Drops the answers still scheduled for a panel that has closed (its guard Cancel would end the next panel).</summary>
     private static void Forget(IntPtr panel)
     {
-        if (panel != IntPtr.Zero) ObjC.SendVoid(ObjC.Class("NSObject"), ObjC.Sel("cancelPreviousPerformRequestsWithTarget:"), panel);
+        foreach (var target in new[] { panel, _probe })
+            if (target != IntPtr.Zero) ObjC.SendVoid(ObjC.Class("NSObject"), ObjC.Sel("cancelPreviousPerformRequestsWithTarget:"), target);
     }
 
-    /// <summary>Starts the panel in the app's folder with the app selected, then sends ok: (or only cancel:) from its own run loop.</summary>
-    private static void Answer(IntPtr panel, string select, double? okAfter)
+    // A tiny Objective-C object whose tick: runs managed code inside the panel's modal run loop: it records what the panel
+    // has selected, then sends the panel's own ok: (or cancel:).
+    private delegate void TickFn(IntPtr self, IntPtr selector, IntPtr argument);
+    private static TickFn? _tickFn;
+    private static IntPtr _probe, _panel;
+    private static bool _pressOk;
+    private static string _selectionBeforeOk = "";
+
+    [DllImport("/usr/lib/libobjc.A.dylib")] private static extern IntPtr objc_allocateClassPair(IntPtr superclass, string name, nint extraBytes);
+    [DllImport("/usr/lib/libobjc.A.dylib")] private static extern void objc_registerClassPair(IntPtr cls);
+    [DllImport("/usr/lib/libobjc.A.dylib")] [return: MarshalAs(UnmanagedType.I1)] private static extern bool class_addMethod(IntPtr cls, IntPtr selector, IntPtr imp, string types);
+
+    private static IntPtr Probe()
     {
-        var url = ObjC.Send(ObjC.Class("NSURL"), ObjC.Sel("fileURLWithPath:"), ObjC.NSString(select));
-        ObjC.SendVoid(panel, ObjC.Sel("setDirectoryURL:"), url);
+        if (_probe != IntPtr.Zero) return _probe;
+        var cls = objc_allocateClassPair(ObjC.Class("NSObject"), "HCGPackagePickerProbe", 0);
+        _tickFn = Tick;
+        class_addMethod(cls, ObjC.Sel("tick:"), Marshal.GetFunctionPointerForDelegate(_tickFn), "v@:@");
+        objc_registerClassPair(cls);
+        return _probe = ObjC.Send(ObjC.Send(cls, ObjC.Sel("alloc")), ObjC.Sel("init"));
+    }
+
+    private static void Tick(IntPtr self, IntPtr selector, IntPtr argument)
+    {
+        _selectionBeforeOk = Selection(_panel);
+        Console.WriteLine($"  (the panel's selection {(_pressOk ? "before OK" : "before Cancel")}: {(_selectionBeforeOk.Length == 0 ? "none" : _selectionBeforeOk)})");
+        ObjC.SendVoid(_panel, ObjC.Sel(_pressOk ? "ok:" : "cancel:"), IntPtr.Zero);
+    }
+
+    private static string Selection(IntPtr panel)
+    {
+        var urls = ObjC.Send(panel, ObjC.Sel("URLs"));
+        var paths = new List<string>();
+        for (nuint i = 0; urls != IntPtr.Zero && i < ObjC.SendNUInt(urls, ObjC.Sel("count")); i++)
+            paths.Add(ObjC.ToManaged(ObjC.Send(ObjC.Send(urls, ObjC.Sel("objectAtIndex:"), i), ObjC.Sel("path"))) ?? "");
+        return string.Join(", ", paths);
+    }
+
+    /// <summary>
+    /// Opens the panel in the app's folder with the app named (directoryURL + nameFieldStringValue, AppKit's way of
+    /// preselecting an item), then answers from the panel's own run loop: OK, or Cancel.
+    /// </summary>
+    private static void Answer(IntPtr panel, string select, bool pressOk)
+    {
+        _panel = panel;
+        _pressOk = pressOk;
+        _selectionBeforeOk = "";
+        var folder = ObjC.Send(ObjC.Class("NSURL"), ObjC.Sel("fileURLWithPath:isDirectory:"), ObjC.NSString(Path.GetDirectoryName(select)!), (IntPtr)1);
+        ObjC.SendVoid(panel, ObjC.Sel("setDirectoryURL:"), folder);
+        ObjC.SendVoid(panel, ObjC.Sel("setNameFieldStringValue:"), ObjC.NSString(Path.GetFileName(select)));
         var modes = ObjC.Send(ObjC.Class("NSArray"), ObjC.Sel("array"));
         modes = ObjC.Send(modes, ObjC.Sel("arrayByAddingObject:"), ObjC.NSString("NSModalPanelRunLoopMode"));
         modes = ObjC.Send(modes, ObjC.Sel("arrayByAddingObject:"), ObjC.NSString("kCFRunLoopDefaultMode"));
         var perform = ObjC.Sel("performSelector:withObject:afterDelay:inModes:");
-        if (okAfter is { } delay) ObjC.SendAfterDelay(panel, perform, ObjC.Sel("ok:"), IntPtr.Zero, delay, modes);
-        // Always a Cancel after that, so the check ends even if OK did nothing (an item that is not allowed).
-        ObjC.SendAfterDelay(panel, perform, ObjC.Sel("cancel:"), IntPtr.Zero, okAfter is null ? 2 : 20, modes);
+        ObjC.SendAfterDelay(Probe(), perform, ObjC.Sel("tick:"), IntPtr.Zero, 4, modes);
+        // A Cancel after that in any case, so the check ends even if OK did nothing (an item that is not allowed).
+        ObjC.SendAfterDelay(panel, perform, ObjC.Sel("cancel:"), IntPtr.Zero, 20, modes);
     }
 }

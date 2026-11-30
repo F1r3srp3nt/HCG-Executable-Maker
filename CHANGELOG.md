@@ -8,11 +8,12 @@ All notable changes to HCG Executable Maker. Format based on [Keep a Changelog](
 - **Choose .app… greyed out every app on macOS** (Sign an existing app, the Signing Doctor, the passport app, Toolchains ›
   Xcode, Mobile Build Studio's Mac app and `.xcodeproj` pickers).
   - Cause, in Avalonia 12.1.4's macOS file dialog: `Patterns = ["*.app"]` becomes `[UTType typeWithFilenameExtension:@"app"]`,
-    a data type that no bundle conforms to, and it replaces the `com.apple.application-bundle` type. Even an enabled bundle
+    which is `com.apple.application-file` (a flat-file application; checked on macOS by CI). No bundle conforms to it, and it
+    replaces the `com.apple.application-bundle` type. Even an enabled bundle
     would be dropped, because the file dialog returns files only and a bundle is a directory.
   - Fix: these pickers use AppKit's `NSOpenPanel` directly (`MacPackagePicker`). It chooses files only, shows packages as
     single items and allows exactly the package type. Cancel keeps the previous selection. Paths with spaces and Unicode come
-    back unchanged. Typing or pasting a path still works.
+    back intact, in NFC (AppKit returns NFD), so they equal a typed path. Typing or pasting a path still works.
   - Fallback: the folder picker, if the panel cannot be shown (macOS 10.15, or the type is not declared). Windows and Linux
     are unchanged.
 - **A signing ZIP may hold the app inside one enclosing folder** (Finder's Compress on `HCG Mail-1.0.0-osx-arm64/`), up

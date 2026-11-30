@@ -36,6 +36,13 @@ public sealed class MacPackagePickerTests
     public void Picked_paths_keep_spaces_and_Unicode_and_lose_only_the_trailing_slash(string picked, string expected) =>
         Assert.Equal(expected, MacPackagePicker.Normalize(picked));
 
+    [Fact]
+    public void A_decomposed_path_from_AppKit_equals_the_typed_one()
+    {
+        var typed = "/Users/ola/Ålesund – Ünïcødé/HCG Mail.app";
+        Assert.Equal(typed, MacPackagePicker.Normalize(typed.Normalize(System.Text.NormalizationForm.FormD) + "/"));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
