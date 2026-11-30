@@ -22,6 +22,7 @@ internal static class PackagePickerSelfTest
         var folder = Path.GetFullPath(args["folder"]);
         var file = Path.GetFullPath(args["file"]);
         var expectedId = MacAppFacts.Read(app).BundleIdentifier ?? "(none)";
+        if (args.TryGetValue("screens", out var screens)) _screens = Directory.CreateDirectory(screens).FullName;
         var failures = 0;
         void Check(bool ok, string what)
         {
@@ -121,16 +122,28 @@ internal static class PackagePickerSelfTest
     private static Process Keystrokes(string? open)
     {
         var start = new ProcessStartInfo("/usr/bin/osascript") { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
+        // Screenshots after each stage (best effort), so a failure shows where the panel stopped.
+        const string shot = "do shell script \"screencapture -x \" & quoted form of ((item 2 of argv) & \"/package-picker-\" & ";
         string[] lines = open is null
-            ? ["on run argv", "delay 4", "tell application \"System Events\" to key code 53", "end run"]
-            : ["on run argv", "delay 4", "tell application \"System Events\"",
-               "keystroke \"g\" using {command down, shift down}", "delay 2",
-               "keystroke (item 1 of argv)", "delay 2", "key code 36", "delay 3", "key code 36",
-               "end tell", "end run"];
+            ? ["on run argv", "delay 4", shot + "\"1-before-escape.png\")", "tell application \"System Events\" to key code 53", "end run"]
+            : ["on run argv", "delay 4", shot + "\"1-shown.png\")",
+               // The path is pasted, not typed: keystroke drops characters that are not on the keyboard layout (Å, ü, –).
+               "set the clipboard to (item 1 of argv)",
+               "tell application \"System Events\" to keystroke \"g\" using {command down, shift down}", "delay 2",
+               "tell application \"System Events\" to keystroke \"v\" using command down", "delay 2",
+               shot + "\"2-go-to-path.png\")",
+               "tell application \"System Events\" to key code 36", "delay 3",      // Return: go to the item and select it
+               shot + "\"3-selected.png\")",
+               "tell application \"System Events\" to key code 36", "delay 3",      // Return: Open
+               shot + "\"4-after-open.png\")",
+               "tell application \"System Events\" to keystroke \"o\" using command down", "end run"];   // ⌘O if Return did not open
         foreach (var line in lines) { start.ArgumentList.Add("-e"); start.ArgumentList.Add(line); }
         start.ArgumentList.Add(open ?? "");
+        start.ArgumentList.Add(_screens);
         return Process.Start(start)!;
     }
+
+    private static string _screens = Path.GetTempPath();
 
     private static void Report(Process? typist)
     {

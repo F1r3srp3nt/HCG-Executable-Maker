@@ -716,7 +716,7 @@ jobs:
           (sleep 2; screencapture -x "$OUT/screens/package-picker.png" || true) &
           dotnet tools/ui-driver/bin/Release/net10.0/hcg-ui-driver.dll --package-picker-selftest \
             --app "$D/Hello Avalonia.app" --folder "$D/plain folder" --file "$D/plain file.txt" --show-panel \
-            --picked-out "$OUT/picked-path.txt" 2>&1 | tee "$OUT/package-picker.log"
+            --picked-out "$OUT/picked-path.txt" --screens "$OUT/screens" 2>&1 | tee "$OUT/package-picker.log"
           wait
           grep -F "Package picker check: all checks passed." "$OUT/package-picker.log" >/dev/null
           # The path exactly as the panel returned it (AppKit's Unicode form) goes through Maker's inspection and signing.
