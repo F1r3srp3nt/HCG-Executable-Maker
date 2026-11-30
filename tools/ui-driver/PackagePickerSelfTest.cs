@@ -72,8 +72,16 @@ internal static class PackagePickerSelfTest
 
                 var shown = IntPtr.Zero;
                 Process? typist = null;
-                var chosen = MacPackagePicker.Pick("Choose an app (CI: typed path, Open)", MacPackagePicker.ApplicationBundle,
-                    p => { Guard(shown = p); typist = Keystrokes(open: app); });
+                // The panel opens in the app's folder (directoryURL, as an app may suggest a starting folder); the person types
+                // the app's name to select it and presses Return. Go to Folder (⌘⇧G and the full path) follows if that did not open.
+                var chosen = MacPackagePicker.Pick("Choose an app (CI: typed name, Open)", MacPackagePicker.ApplicationBundle,
+                    p =>
+                    {
+                        ObjC.SendVoid(p, ObjC.Sel("setDirectoryURL:"),
+                            ObjC.Send(ObjC.Class("NSURL"), ObjC.Sel("fileURLWithPath:"), ObjC.NSString(Path.GetDirectoryName(app)!)));
+                        Guard(shown = p);
+                        typist = Keystrokes(open: app);
+                    });
                 Forget(shown);
                 Report(typist);
                 Check(chosen.Outcome == MacPackagePicker.Outcome.Picked && MacPackagePicker.SameText(chosen.Path, app),
@@ -116,30 +124,62 @@ internal static class PackagePickerSelfTest
     }
 
     /// <summary>
-    /// Types into the frontmost window (the panel) with System Events, as a person would: ⌘⇧G, the path, Return (the panel
-    /// goes to the item and selects it), Return (Open); or only Escape. The path is passed as an argument, never as script.
+    /// Types into the frontmost window (the panel) with System Events, as a person would: the app's name (type-select) and
+    /// Return; if the panel is still up, ⌘⇧G, the path (pasted), Return, Return; or only Escape. Paths and names are passed as
+    /// arguments, never as script. Each stage logs the frontmost process, its windows and the focused element (stderr), and
+    /// takes a screenshot, so a failure shows where the panel stopped.
     /// </summary>
     private static Process Keystrokes(string? open)
     {
         var start = new ProcessStartInfo("/usr/bin/osascript") { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
-        // Screenshots after each stage (best effort), so a failure shows where the panel stopped.
-        const string shot = "do shell script \"screencapture -x \" & quoted form of ((item 2 of argv) & \"/package-picker-\" & ";
-        string[] lines = open is null
-            ? ["on run argv", "delay 4", shot + "\"1-before-escape.png\")", "tell application \"System Events\" to key code 53", "end run"]
-            : ["on run argv", "delay 4", shot + "\"1-shown.png\")",
-               // The path is pasted, not typed: keystroke drops characters that are not on the keyboard layout (Å, ü, –).
+        const string se = "tell application \"System Events\" to ";
+        string[] diag =
+        [
+            "on diag(stage, argv)",
+            "  try",
+            "    do shell script \"screencapture -x \" & quoted form of ((item 2 of argv) & \"/package-picker-\" & stage & \".png\")",
+            "  end try",
+            "  try",
+            "    tell application \"System Events\"",
+            "      set p to first application process whose frontmost is true",
+            "      set t to stage & \": frontmost \" & (name of p) & \"; windows \"",
+            "      repeat with w in (windows of p)",
+            "        set t to t & \"[\" & (name of w) & \"] \"",
+            "      end repeat",
+            "      try",
+            "        set f to value of attribute \"AXFocusedUIElement\" of p",
+            "        set t to t & \"; focus \" & (role of f)",
+            "        try",
+            "          set t to t & \" \" & (value of f as text)",
+            "        end try",
+            "      end try",
+            "      log t",
+            "    end tell",
+            "  on error e",
+            "    log stage & \": \" & e",
+            "  end try",
+            "end diag",
+        ];
+        string[] body = open is null
+            ? ["delay 4", "diag(\"c1-before-escape\", argv)", se + "key code 53", "delay 1", "diag(\"c2-after-escape\", argv)"]
+            : ["delay 4", "diag(\"1-shown\", argv)",
+               // Type-select: the name (ASCII here) selects the item in the panel's file list; Return opens it.
+               se + "keystroke (item 3 of argv)", "delay 2", "diag(\"2-name-typed\", argv)",
+               se + "key code 36", "delay 3", "diag(\"3-after-return\", argv)",
+               // Nothing more to type once the panel has closed (no window in front).
+               "tell application \"System Events\" to set n to count of windows of (first application process whose frontmost is true)",
+               "if n is 0 then return",
+               // Still open: Go to Folder with the full path, pasted (keystroke drops characters not on the layout: Å, ü, –).
                "set the clipboard to (item 1 of argv)",
-               "tell application \"System Events\" to keystroke \"g\" using {command down, shift down}", "delay 2",
-               "tell application \"System Events\" to keystroke \"v\" using command down", "delay 2",
-               shot + "\"2-go-to-path.png\")",
-               "tell application \"System Events\" to key code 36", "delay 3",      // Return: go to the item and select it
-               shot + "\"3-selected.png\")",
-               "tell application \"System Events\" to key code 36", "delay 3",      // Return: Open
-               shot + "\"4-after-open.png\")",
-               "tell application \"System Events\" to keystroke \"o\" using command down", "end run"];   // ⌘O if Return did not open
+               se + "keystroke \"g\" using {command down, shift down}", "delay 2", "diag(\"4-go-to-folder\", argv)",
+               se + "keystroke \"v\" using command down", "delay 2", "diag(\"5-path-pasted\", argv)",
+               se + "key code 36", "delay 3", "diag(\"6-after-return\", argv)",
+               se + "key code 36", "delay 3", "diag(\"7-after-second-return\", argv)"];
+        string[] lines = [.. diag, "on run argv", .. body, "end run"];
         foreach (var line in lines) { start.ArgumentList.Add("-e"); start.ArgumentList.Add(line); }
         start.ArgumentList.Add(open ?? "");
         start.ArgumentList.Add(_screens);
+        start.ArgumentList.Add(open is null ? "" : Path.GetFileNameWithoutExtension(open));
         return Process.Start(start)!;
     }
 
@@ -148,8 +188,9 @@ internal static class PackagePickerSelfTest
     private static void Report(Process? typist)
     {
         if (typist is null) return;
-        if (!typist.WaitForExit(30_000)) { typist.Kill(); Console.WriteLine("  (keystrokes: osascript did not finish)"); return; }
+        if (!typist.WaitForExit(90_000)) { typist.Kill(); Console.WriteLine("  (keystrokes: osascript did not finish)"); return; }
         var err = typist.StandardError.ReadToEnd().Trim();
-        Console.WriteLine($"  (keystrokes: osascript exit {typist.ExitCode}{(err.Length == 0 ? "" : ": " + err)})");
+        foreach (var line in err.Split('\n', StringSplitOptions.RemoveEmptyEntries)) Console.WriteLine("    " + line);
+        Console.WriteLine($"  (keystrokes: osascript exit {typist.ExitCode})");
     }
 }
