@@ -69,7 +69,9 @@ Order for HCG Mail: create the Developer ID Application certificate (as Account 
 
 1. **Get the qualified build:** download HCG Mail's CI signing input (unsigned, `osx-arm64`, single file). Unzip the
    artifact itself (`signing-input/…`), but keep `HCGMail-<version>-osx-arm64-unsigned-app.zip` as it is: Maker reads
-   the ZIP and compares it with `SHA256SUMS-signing-input.txt` before extracting it.
+   the ZIP and compares it with `SHA256SUMS-signing-input.txt` before extracting it. The app may be at the top of the
+   ZIP or inside one enclosing folder (Finder's Compress on `HCG Mail-<version>-osx-arm64/`). A ZIP with two apps, a ZIP
+   inside the ZIP (the artifact download itself) or a portable build folder is refused, and the reason is stated.
 2. **Sign an existing app** (side bar):
    - **App:** **Choose ZIP…** → `HCGMail-<version>-osx-arm64-unsigned-app.zip`, and **Checksum list for a ZIP** →
      `SHA256SUMS-signing-input.txt` (or **Choose .app…** for an app folder), and an output folder outside it.

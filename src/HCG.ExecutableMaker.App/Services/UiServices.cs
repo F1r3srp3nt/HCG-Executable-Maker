@@ -112,6 +112,9 @@ public sealed class PlatformShell(MainWindowProvider owner) : IPlatformShell
     public async Task<string?> PickFileAsync(string title, string typeName, params string[] patterns)
     {
         if (Top is null) return null;
+        // Packages (.app, .xcodeproj) are directories: Avalonia's file picker greys them out and drops them (MacPackagePicker).
+        if (MacPackagePicker.PackageTypeFor(patterns) is { } packageType && MacPackagePicker.RouteForThisComputer(packageType) != MacPackagePicker.Route.FilePicker)
+            return await PickPackageAsync(title, packageType);
         var files = await Top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = title,
@@ -133,6 +136,8 @@ public sealed class PlatformShell(MainWindowProvider owner) : IPlatformShell
     public async Task<string?> PickApplicationAsync(string title)
     {
         if (Top is null) return null;
+        if (MacPackagePicker.RouteForThisComputer(MacPackagePicker.ApplicationBundle) != MacPackagePicker.Route.FilePicker)
+            return await PickPackageAsync(title, MacPackagePicker.ApplicationBundle);
         var files = await Top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = title,
@@ -140,6 +145,21 @@ public sealed class PlatformShell(MainWindowProvider owner) : IPlatformShell
             FileTypeFilter = [new FilePickerFileType("Applications") { Patterns = ["*.app"], AppleUniformTypeIdentifiers = ["com.apple.application-bundle"] }],
         });
         return files.Count > 0 ? files[0].TryGetLocalPath()?.TrimEnd('/') : null;
+    }
+
+    /// <summary>
+    /// A macOS package chosen as one item (AppKit's panel); when that panel is not available here, the folder picker, which
+    /// shows packages as folders (the chosen path is then checked by the caller like a typed one). Null on cancel.
+    /// </summary>
+    private async Task<string?> PickPackageAsync(string title, string packageType)
+    {
+        if (MacPackagePicker.RouteForThisComputer(packageType) == MacPackagePicker.Route.NativePackagePanel)
+        {
+            var (outcome, path, _) = MacPackagePicker.Pick(title, packageType);
+            if (outcome == MacPackagePicker.Outcome.Picked) return path;
+            if (outcome == MacPackagePicker.Outcome.Cancelled) return null;
+        }
+        return MacPackagePicker.Normalize(await PickFolderAsync(title));
     }
 
     public async Task<bool> OpenUrlAsync(string url)

@@ -14,8 +14,8 @@ namespace HCG.ExecutableMaker.BuildEngine.MacDistribution;
 public sealed record ExistingAppRequest
 {
     /// <summary>
-    /// The built .app, or a .zip that holds exactly one .app at its top level (for example the signing input a CI run
-    /// published). It is never changed: a copy (or the ZIP's extracted app) is signed.
+    /// The built .app, or a .zip that holds exactly one .app, at its top level or inside one enclosing folder (for example
+    /// the signing input a CI run published; see ZipAppLocator). It is never changed: a copy (or the ZIP's extracted app) is signed.
     /// </summary>
     public required string InputApp { get; init; }
     /// <summary>
@@ -502,7 +502,10 @@ public sealed partial class ExistingAppDistribution(IProcessRunner runner, strin
 
     // ───────────── Input ZIP, the ZIP as downloaded, the disk image ─────────────
 
-    /// <summary>Checks the ZIP against its checksum list, then extracts it (ditto keeps links, modes and attributes); exactly one .app at the top.</summary>
+    /// <summary>
+    /// Checks the ZIP against its checksum list, then extracts it (ditto keeps links, modes and attributes) into this run's
+    /// staging folder and finds its one app: at the top, or inside one enclosing distribution folder (<see cref="ZipAppLocator"/>).
+    /// </summary>
     private async Task<(string? App, string Sha256, IReadOnlyList<VerificationCheck> Checks)> StageZipAsync(string zip, string? checksumsFile, string staging, CancellationToken ct)
     {
         var checks = new List<VerificationCheck>();
@@ -518,18 +521,19 @@ public sealed partial class ExistingAppDistribution(IProcessRunner runner, strin
         var extracted = Path.Combine(staging, "input");
         var r = await runner.RunAsync(new ProcessSpec { Executable = Ditto, Arguments = ["-x", "-k", zip, extracted], Timeout = TimeSpan.FromMinutes(10) }, (_, _) => { }, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        var apps = r.Succeeded && Directory.Exists(extracted) ? Directory.GetDirectories(extracted, "*.app") : [];
-        if (apps.Length != 1)
+        if (!r.Succeeded || !Directory.Exists(extracted))
         {
-            checks.Add(new("Input", VerificationStatus.Failed, !r.Succeeded
-                ? $"ditto could not extract {Path.GetFileName(zip)} (exit code {r.ExitCode}); is it a ZIP?"
-                : apps.Length == 0
-                    ? $"{Path.GetFileName(zip)} holds no .app at its top level (a ZIP made with ditto -c -k --keepParent has one)."
-                    : $"{Path.GetFileName(zip)} holds {apps.Length} apps ({string.Join(", ", apps.Select(Path.GetFileName))}); choose a ZIP with exactly one."));
+            checks.Add(new("Input", VerificationStatus.Failed, $"ditto could not extract {Path.GetFileName(zip)} (exit code {r.ExitCode}); is it a ZIP?"));
             return (null, sha, checks);
         }
-        checks.Add(new("Input", VerificationStatus.Passed, $"{Path.GetFileName(zip)}: SHA-256 {sha}; extracted {Path.GetFileName(apps[0])} (the ZIP is not modified)."));
-        return (apps[0], sha, checks);
+        var found = ZipAppLocator.Locate(extracted, Path.GetFileName(zip));
+        if (found.App is null)
+        {
+            checks.Add(new("Input", VerificationStatus.Failed, found.Problem!));
+            return (null, sha, checks);
+        }
+        checks.Add(new("Input", VerificationStatus.Passed, $"{Path.GetFileName(zip)}: SHA-256 {sha}; extracted {Path.GetFileName(found.App)} ({found.Location}; the ZIP is not modified)."));
+        return (found.App, sha, checks);
     }
 
     /// <summary>The input ZIP's SHA-256 against the line of a SHA256SUMS-style list that names it.</summary>
