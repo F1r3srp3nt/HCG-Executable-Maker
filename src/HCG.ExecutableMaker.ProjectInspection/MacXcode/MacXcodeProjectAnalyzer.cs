@@ -64,8 +64,10 @@ public static partial class MacXcodeProjectAnalyzer
             {
                 if (o.GetValueOrDefault("isa") as string == "XCLocalSwiftPackageReference" && o.GetValueOrDefault("relativePath") is string rel)
                 {
-                    var manifest = AndroidGradleAnalyzer.Join(AndroidGradleAnalyzer.Join(dir, rel), "Package.swift");
-                    packageRefs.Add(new("local", rel, null, index.Files.Contains(manifest) ? manifest : null));
+                    // relativePath is relative to the project's folder and may climb out of it ("..": the repository's
+                    // root Package.swift, as in HCG LifeOS's App/LifeOS.xcodeproj). Never outside the imported source.
+                    var manifest = ResolveInSource(dir, rel) is { } folder ? AndroidGradleAnalyzer.Join(folder, "Package.swift") : null;
+                    packageRefs.Add(new("local", rel, null, manifest is not null && index.Files.Contains(manifest) ? manifest : null));
                 }
                 else if (o.GetValueOrDefault("isa") as string == "XCRemoteSwiftPackageReference" && o.GetValueOrDefault("repositoryURL") is string url)
                 {
@@ -213,6 +215,7 @@ public static partial class MacXcodeProjectAnalyzer
             Configurations = configurations.Count > 0 ? configurations : ["Debug", "Release"],
             UsesSwiftPackages = usesPackages,
             UsesCocoaPods = index.Files.Contains(AndroidGradleAnalyzer.Join(dir, "Podfile")),
+            PodsInstalled = index.Files.Any(f => f.StartsWith(AndroidGradleAnalyzer.Join(dir, "Pods/"), StringComparison.Ordinal)),
             Languages = languages,
             UiFrameworks = ui.ToList(),
             LicenseFiles = licenses,
@@ -226,6 +229,27 @@ public static partial class MacXcodeProjectAnalyzer
             ObjectVersion = objectVersion,
             ParseError = parseError,
         };
+    }
+
+    /// <summary>
+    /// <paramref name="relative"/> (which may contain "." and ".." segments) resolved against <paramref name="directory"/>,
+    /// both relative to the imported source; "" is the source root. Null when the path leaves the source or is absolute.
+    /// </summary>
+    public static string? ResolveInSource(string directory, string relative)
+    {
+        if (relative.StartsWith('/') || relative.Contains('\\')) return null;
+        var parts = new List<string>(directory.Split('/', StringSplitOptions.RemoveEmptyEntries));
+        foreach (var segment in relative.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment == ".") continue;
+            if (segment == "..")
+            {
+                if (parts.Count == 0) return null;
+                parts.RemoveAt(parts.Count - 1);
+            }
+            else parts.Add(segment);
+        }
+        return string.Join('/', parts);
     }
 
     /// <summary>

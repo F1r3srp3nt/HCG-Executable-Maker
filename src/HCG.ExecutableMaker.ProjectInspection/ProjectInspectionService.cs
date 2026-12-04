@@ -72,6 +72,23 @@ public sealed class ProjectInspectionService(IEnumerable<IProjectInspector> insp
             if (Native.NativeProjectInspector.Analyze(own).Projects.All(p => p.Kind == NativeProjectKind.Theos))
                 others.RemoveAll(i => i.Id == "native");
         }
+        // A macOS Xcode app in a folder led by another project (HCG LifeOS: the iPhone Companion's Xcode project leads,
+        // App/LifeOS.xcodeproj is the Mac app): attached, so New Build offers it as its own route and builds it with the
+        // macOS Xcode provider, never through Mobile Build Studio. The leading route is unchanged.
+        if (analysis.MacXcode is null && analysis.InspectorId is not (MacXcode.MacXcodeProjectInspector.InspectorId or "native")
+            && MacXcode.MacXcodeProjectInspector.AppProjectInfos(own) is { Count: > 0 } macApps)
+        {
+            analysis = analysis with { MacXcode = new MacXcodeAnalysis { Projects = macApps } };
+            var lead = BuildRoutes.Lead(analysis);
+            foreach (var p in macApps)
+                extra.Add(new AnalysisDiagnostic(DiagnosticSeverity.Info,
+                    $"macOS app project {p.WorkspacePath ?? p.ProjectPath} (app target{(p.AppTargets.Count > 1 ? "s" : "")} {string.Join(", ", p.AppTargets.Select(t => t.Name))}" +
+                    $"{(p.Schemes.Count > 0 ? $"; scheme{(p.Schemes.Count > 1 ? "s" : "")} {string.Join(", ", p.Schemes.Select(s => s.Name))}" : "")}). " +
+                    $"In New Build, choose “{BuildRoutes.XcodeMacLabel}” under Build route to build it into a .app with Xcode; “{lead.Label}” builds {analysis.ProjectName} ({analysis.ApplicationType}) as before.",
+                    p.ProjectPath));
+            // Built through its own route now, so not listed below as "not part of this build".
+            others.RemoveAll(i => i.Id == MacXcode.MacXcodeProjectInspector.InspectorId);
+        }
         if (analysis.Mobile is null && Mobile.MobileProjectInspector.FixtureAppProjects(index) is { Count: > 0 } fixtureApps)
             extra.Add(new AnalysisDiagnostic(DiagnosticSeverity.Info,
                 $"{fixtureApps.Count} mobile project(s) inside test-fixture folders ({string.Join(", ", fixtureApps.Take(3))}{(fixtureApps.Count > 3 ? ", …" : "")}) are samples for this repository's tests, not its app. They are not offered in Mobile Build Studio; import a fixture folder on its own to build it."));

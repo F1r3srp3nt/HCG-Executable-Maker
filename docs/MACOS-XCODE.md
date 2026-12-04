@@ -51,6 +51,43 @@ Sandbox. See *Native build provider* below.
    - `….dmg` (optional) — the app, an **Applications** shortcut and the licence files; `hdiutil verify` and a mount check.
    - `SHA256SUMS.txt`, `LICENSE` (unchanged), `BUILD-REPORT.md` and `build-report.json`.
 
+## Repositories with several platforms (build routes)
+
+A repository can hold a macOS app and an iPhone app side by side. HCG LifeOS is the reference case:
+
+- `Package.swift` at the root, the shared package both apps use as the local package `..`;
+- `App/LifeOS.xcodeproj`, the macOS app (targets/schemes `LifeOS` and `LifeOS Release`);
+- `Companion/HCGLifeOSCompanion.xcodeproj`, the iPhone/iPad app.
+
+Imported as a whole, the iPhone app leads the inspection as before ("iOS application", built in Mobile Build Studio).
+The macOS app is attached to the same inspection and offered under **Build route**:
+
+| Build route | Builds | Where |
+|---|---|---|
+| iOS app (IPA, Xcode) | the iPhone project, unchanged | Mobile Build Studio |
+| macOS app (.app, Xcode) | the macOS project, as committed: its schemes, configurations and local packages | New Build, with this provider (never Mobile Build Studio) |
+
+Choosing the macOS route shows this provider's own analysis (targets, schemes, configurations, signing, packages) and
+builds it exactly as when the macOS project is imported on its own. Neither project is converted or regenerated.
+
+A local package path that climbs out of the project's folder (`relativePath = ..`) is resolved inside the imported
+source, so the root `Package.swift` is recognised as the macOS app's dependency. It is no longer offered as a competing
+Swift package, and a macOS app next to its own root package leads instead of the Swift package flow. A path that
+leaves the imported folder is not followed.
+
+Command line, from the repository root:
+
+```bash
+HCGExecutableMaker --xcode-mac <repo> --inspect-only                       # shows the route and the macOS targets
+HCGExecutableMaker --xcode-mac <repo> --project App/LifeOS.xcodeproj --scheme "LifeOS Release" \
+    --configuration Release --arch arm64 --formats app,zip --trust          # public app → "HCG LifeOS.app"
+HCGExecutableMaker --xcode-mac <repo> --project App/LifeOS.xcodeproj --scheme LifeOS \
+    --configuration Debug --arch arm64 --formats app,zip --trust            # Founder Beta → "LifeOS.app"
+```
+
+`--scheme` also selects the app target that scheme builds (or pass `--target`). Without it, the project's first app
+target is used.
+
 ## Signing, quarantine and identity
 
 - The app keeps the signature Xcode applied with the project's own settings. MotionWallpaper is **ad hoc** signed

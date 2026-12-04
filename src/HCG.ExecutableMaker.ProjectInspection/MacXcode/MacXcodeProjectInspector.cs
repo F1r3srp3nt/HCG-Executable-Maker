@@ -40,10 +40,18 @@ public sealed class MacXcodeProjectInspector(TimeProvider time) : IProjectInspec
     public Task<ProjectAnalysis> InspectAsync(SourceIndex index, ToolchainReport? toolchains, CancellationToken cancellationToken) =>
         Task.Run(() => Inspect(index, toolchains), cancellationToken);
 
-    public ProjectAnalysis Inspect(SourceIndex index, ToolchainReport? toolchains)
+    public ProjectAnalysis Inspect(SourceIndex index, ToolchainReport? toolchains) => Build(AppProjectInfos(index), toolchains, time.GetUtcNow());
+
+    /// <summary>The macOS Xcode projects with an application target, analysed (shallowest first).</summary>
+    public static IReadOnlyList<MacXcodeProjectInfo> AppProjectInfos(SourceIndex index) =>
+        MacXcodeProjectAnalyzer.FindMacProjects(index).Select(p => MacXcodeProjectAnalyzer.Analyze(index, p)).Where(p => p.AppTargets.Count > 0).ToList();
+
+    /// <summary>
+    /// The "Native macOS app — Xcode" analysis of these projects: what the inspection shows when this provider leads, and
+    /// what New Build shows for the macOS route of a folder led by another project (<see cref="BuildRoutes.View"/>).
+    /// </summary>
+    public static ProjectAnalysis Build(IReadOnlyList<MacXcodeProjectInfo> projects, ToolchainReport? toolchains, DateTimeOffset analyzedAt)
     {
-        var projects = MacXcodeProjectAnalyzer.FindMacProjects(index).Select(p => MacXcodeProjectAnalyzer.Analyze(index, p))
-            .Where(p => p.AppTargets.Count > 0).ToList();
         var primary = projects[0];
         var app = primary.AppTargets[0];
         var assessment = MacXcodeCapabilities.Evaluate(app, toolchains);
@@ -57,7 +65,7 @@ public sealed class MacXcodeProjectInspector(TimeProvider time) : IProjectInspec
                     $"{SourceIndex.FileName(script)} ships with the project. HCG does not run it: it builds with xcodebuild directly (a script may build Debug, open the app or change settings).", script));
             if (p.Schemes.Count == 0)
                 diagnostics.Add(new(DiagnosticSeverity.Info, "No shared scheme is committed; xcodebuild creates one per target, named after the target.", p.ProjectPath));
-            if (p.UsesCocoaPods && !index.Files.Any(f => f.StartsWith(AppendSlash(p.Directory) + "Pods/", StringComparison.Ordinal)))
+            if (p.UsesCocoaPods && !p.PodsInstalled)
                 diagnostics.Add(new(DiagnosticSeverity.Warning, "Podfile found but Pods/ is not present. Run `pod install` yourself before building (HCG never runs it).", p.Directory));
             foreach (var r in p.PackageReferences.Where(r => r.IsLocal))
                 diagnostics.Add(r.ManifestPath is null
@@ -88,7 +96,7 @@ public sealed class MacXcodeProjectInspector(TimeProvider time) : IProjectInspec
         var ui = primary.UiFrameworks.Count > 0 ? string.Join(" + ", primary.UiFrameworks) : "Cocoa";
         return new ProjectAnalysis
         {
-            InspectorId = Id,
+            InspectorId = InspectorId,
             ProjectName = app.ProductName ?? app.Name,
             Language = primary.Languages.Count > 0 ? string.Join(" / ", primary.Languages) : "Swift / Objective-C",
             Framework = $"{ui} (Xcode)",
@@ -112,7 +120,7 @@ public sealed class MacXcodeProjectInspector(TimeProvider time) : IProjectInspec
             DetectedIcons = projects.Select(p => p.AppIconSet).OfType<string>().ToList(),
             MacXcode = new MacXcodeAnalysis { Projects = projects },
             Diagnostics = diagnostics,
-            AnalyzedAt = time.GetUtcNow(),
+            AnalyzedAt = analyzedAt,
         };
     }
 
@@ -123,6 +131,4 @@ public sealed class MacXcodeProjectInspector(TimeProvider time) : IProjectInspec
         (c.Entitlements is { } e ? $", entitlements {e}" : "") +
         (c.SandboxAccess.Count > 0 ? ", " + string.Join(", ", c.SandboxAccess.Select(kv => $"{kv.Key}={kv.Value}")) : "") +
         (c.CompilationConditions.Count > 0 ? ", conditions " + string.Join(" ", c.CompilationConditions) : "");
-
-    private static string AppendSlash(string dir) => dir.Length == 0 ? "" : dir + "/";
 }

@@ -94,6 +94,8 @@ public sealed record MacXcodeProjectInfo
     public IReadOnlyList<string> Configurations { get; init; } = [];
     public bool UsesSwiftPackages { get; init; }
     public bool UsesCocoaPods { get; init; }
+    /// <summary>A Pods/ folder is present next to the project (pod install has been run).</summary>
+    public bool PodsInstalled { get; init; }
     /// <summary>"Swift", "Objective-C", "C/C++" — by the sources next to the project.</summary>
     public IReadOnlyList<string> Languages { get; init; } = [];
     /// <summary>"AppKit", "SwiftUI" — by the imports in the sources.</summary>
