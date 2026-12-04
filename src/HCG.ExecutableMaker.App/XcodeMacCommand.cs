@@ -14,7 +14,7 @@ namespace HCG.ExecutableMaker.App;
 /// diagnostics, Signing Doctor and Release Passport as New Build.
 /// <code>
 /// HCGExecutableMaker --xcode-mac &lt;folder|zip&gt; [--inspect-only]
-///     [--project &lt;path.xcodeproj&gt;] [--scheme &lt;name&gt;] [--configuration Release|Debug|…] [--arch arm64|x86_64|universal]
+///     [--project &lt;path.xcodeproj&gt;] [--scheme &lt;name&gt;] [--target &lt;app target&gt;] [--configuration Release|Debug|…] [--arch arm64|x86_64|universal]
 ///     [--test] [--archive] [--formats app,zip,dmg,pkg,xcarchive] [--sign-ad-hoc] [--out &lt;dir&gt;] [--timeout &lt;minutes&gt;]
 ///     --trust      (required to build: you trust this project's code, build phases and package dependencies)
 /// HCGExecutableMaker --mac-signing-doctor &lt;App.app&gt;   (read-only signing report)
@@ -44,7 +44,7 @@ internal static class XcodeMacCommand
     {
         string? Arg(string name) => args.SkipWhile(a => a != name).Skip(1).FirstOrDefault();
         var source = Arg("--xcode-mac");
-        if (source is null || (!Directory.Exists(source) && !File.Exists(source))) { Console.Error.WriteLine("Usage: --xcode-mac <folder|zip> [--inspect-only] [--scheme S] [--configuration C] [--arch arm64|x86_64|universal] [--test] [--archive] [--formats app,zip,dmg,pkg,xcarchive] [--sign-ad-hoc] [--out DIR] --trust"); return 2; }
+        if (source is null || (!Directory.Exists(source) && !File.Exists(source))) { Console.Error.WriteLine("Usage: --xcode-mac <folder|zip> [--inspect-only] [--project P] [--scheme S] [--target T] [--configuration C] [--arch arm64|x86_64|universal] [--test] [--archive] [--formats app,zip,dmg,pkg,xcarchive] [--sign-ad-hoc] [--out DIR] --trust"); return 2; }
         Console.WriteLine(HostInfo.BuildIdentity);
         var paths = AppPaths.CreateDefault();
         paths.EnsureCreated();
@@ -58,6 +58,15 @@ internal static class XcodeMacCommand
         var analysis = project.Analysis!;
         Console.WriteLine($"Project: {project.Name} — {analysis.ApplicationType} ({analysis.InspectorId}) — {analysis.Support}: {analysis.SupportSummary}");
         foreach (var d in analysis.Diagnostics) Console.WriteLine($"  {d.Severity}: {d.Message}{(d.Path is { } p ? $" [{p}]" : "")}");
+        // A folder led by another project (HCG LifeOS: its iPhone Companion leads) can hold a macOS Xcode app as well: it
+        // is attached to the inspection and built through its own route, exactly as when the macOS project leads.
+        if (analysis.InspectorId != MacXcodeProjectInspector.InspectorId
+            && HCG.ExecutableMaker.ProjectInspection.BuildRoutes.For(analysis).Any(r => r.Id == HCG.ExecutableMaker.ProjectInspection.BuildRoutes.XcodeMac))
+        {
+            analysis = HCG.ExecutableMaker.ProjectInspection.BuildRoutes.View(analysis, HCG.ExecutableMaker.ProjectInspection.BuildRoutes.XcodeMac, toolchains);
+            Console.WriteLine($"Build route: {HCG.ExecutableMaker.ProjectInspection.BuildRoutes.XcodeMacLabel} — {analysis.ProjectName} — {analysis.ApplicationType} ({analysis.InspectorId}) — {analysis.Support}: {analysis.SupportSummary}");
+            foreach (var d in analysis.Diagnostics) Console.WriteLine($"  {d.Severity}: {d.Message}{(d.Path is { } p ? $" [{p}]" : "")}");
+        }
         if (analysis.InspectorId != MacXcodeProjectInspector.InspectorId || analysis.MacXcode is not { Projects.Count: > 0 } mx)
         {
             Console.WriteLine("Not a native macOS Xcode application project: nothing to build with the Xcode provider.");
@@ -66,7 +75,12 @@ internal static class XcodeMacCommand
 
         var xp = Arg("--project") is { } wanted ? mx.Projects.FirstOrDefault(p => p.ProjectPath == wanted || p.ProjectPath.EndsWith("/" + wanted, StringComparison.Ordinal)) : mx.Projects[0];
         if (xp is null) { Console.Error.WriteLine($"No macOS Xcode app project {Arg("--project")}; found: {string.Join(", ", mx.Projects.Select(p => p.ProjectPath))}"); return 2; }
-        var target = xp.AppTargets[0];
+        // The app target: --target, else the one the chosen --scheme builds (HCG LifeOS: scheme "LifeOS Release" builds
+        // the target "LifeOS Release", not the Founder Beta target "LifeOS"), else the project's first app target.
+        var target = Arg("--target") is { } wantedTarget ? xp.AppTargets.FirstOrDefault(t => t.Name == wantedTarget)
+            : Arg("--scheme") is { } wantedScheme ? MacXcodeProjectAnalyzer.TargetBuiltBy(xp, wantedScheme) ?? xp.AppTargets[0]
+            : xp.AppTargets[0];
+        if (target is null) { Console.Error.WriteLine($"No app target {Arg("--target")} in {xp.ProjectPath}; found: {string.Join(", ", xp.AppTargets.Select(t => t.Name))}"); return 2; }
         foreach (var p in mx.Projects)
         {
             Console.WriteLine($"Xcode project {p.ProjectPath}{(p.WorkspacePath is { } w ? $" (workspace {w})" : "")}, format {p.ObjectVersion?.ToString() ?? "?"}");
@@ -80,6 +94,7 @@ internal static class XcodeMacCommand
                 foreach (var c in t.ConfigurationFacts) Console.WriteLine("    " + MacXcodeProjectInspector.Describe(c));
             }
         }
+        Console.WriteLine($"Selected: {xp.WorkspacePath ?? xp.ProjectPath} · app target {target.Name} → {target.ProductName ?? target.Name}.app · scheme {Arg("--scheme") ?? MacXcodeProjectAnalyzer.SchemeFor(xp, target)?.Name ?? target.Name}");
         if (args.Contains("--inspect-only")) return 0;
         if (!args.Contains("--trust"))
         {

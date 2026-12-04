@@ -55,6 +55,13 @@ public sealed partial class BuildWizardViewModel
 
     partial void OnSelectedXcodeSchemeChanged(string? value)
     {
+        // A scheme builds one app target (HCG LifeOS: "LifeOS Release" → HCG LifeOS.app, "LifeOS" → the Founder Beta's
+        // LifeOS.app). Choosing it selects that target under Project to build, so the identity, output name and checks
+        // are the scheme's own product, never another target's.
+        if (!_refreshingXcode && value is not null && SelectedXcodeProject is { } xp && MacXcodeProjectAnalyzer.TargetBuiltBy(xp, value) is { } built
+            && built != SelectedXcodeTarget
+            && ProjectOptions.FirstOrDefault(o => o.Path == xp.ProjectPath && o.Project.Name == (built.ProductName ?? built.Name)) is { } option)
+            SelectedProject = option;   // RefreshXcodeProject keeps this scheme: it builds the new target
         var scheme = SelectedXcodeProject?.Schemes.FirstOrDefault(x => x.Name == value);
         XcodeHasTests = scheme is { TestTargets.Count: > 0 };
         XcodeTestsNote = scheme is null ? "" : scheme.TestTargets.Count == 0 ? $"The scheme {value} has no tests in its Test action."
@@ -104,8 +111,12 @@ public sealed partial class BuildWizardViewModel
             XcodeSchemes.Clear();
             foreach (var s in p.Schemes) XcodeSchemes.Add(s.Name);
             if (XcodeSchemes.Count == 0) XcodeSchemes.Add(t.Name); // xcodebuild creates a scheme per target when none is committed
-            SelectedXcodeScheme = XcodeSchemes.Contains(keepScheme ?? "") ? keepScheme : MacXcodeProjectAnalyzer.SchemeFor(p, t)?.Name ?? XcodeSchemes[0];
-            XcodeSchemeNote = p.Schemes.Count == 0 ? $"No shared scheme is committed; xcodebuild creates “{t.Name}” for the target." : p.Schemes.Count > 1 ? $"{p.Schemes.Count} schemes: the one that builds {t.Name} is preselected." : "";
+            // The scheme chosen before is kept only when it builds this target (choosing another target under Project to
+            // build must not leave the previous target's scheme selected).
+            SelectedXcodeScheme = XcodeSchemes.Contains(keepScheme ?? "") && (MacXcodeProjectAnalyzer.TargetBuiltBy(p, keepScheme!) is not { } kept || kept == t) ? keepScheme
+                : MacXcodeProjectAnalyzer.SchemeFor(p, t)?.Name ?? XcodeSchemes[0];
+            XcodeSchemeNote = p.Schemes.Count == 0 ? $"No shared scheme is committed; xcodebuild creates “{t.Name}” for the target."
+                : p.Schemes.Count > 1 ? $"{p.Schemes.Count} schemes: the one that builds {t.Name} is preselected. Choosing another scheme selects the app target it builds." : "";
 
             var keepConfig = SelectedXcodeConfiguration;
             XcodeConfigurations.Clear();
@@ -160,6 +171,13 @@ public sealed partial class BuildWizardViewModel
         finally { _refreshingXcode = false; }
         XcodeOptionsChanged();
     }
+
+    /// <summary>"Native macOS app — Xcode · target LifeOS Release · com.hakmicapitalgroup.lifeos.release" for an Xcode app target.</summary>
+    private static string? XcodeChoiceDetail(ProjectAnalysis a, DetectedProject p) =>
+        a is { InspectorId: MacXcodeProjectInspector.InspectorId, MacXcode: { } mx }
+        && mx.Projects.FirstOrDefault(x => x.ProjectPath == p.RelativePath)?.AppTargets.FirstOrDefault(t => (t.ProductName ?? t.Name) == p.Name) is { } t
+            ? $"{p.ApplicationType} · target {t.Name}{(t.BundleIdentifier is { } b ? " · " + b : "")}"
+            : null;
 
     private MacXcodeBuildOptions? CreateXcodeOptions()
     {

@@ -322,7 +322,8 @@ public sealed partial class BuildWizardViewModel : PageViewModel
         }
         Project = project;
         ApplyAnalysis(project.Analysis ?? await _projectService.InspectAsync(project, CancellationToken.None),
-            previous.Settings.Native is { Kind: NativeProjectKind.Theos } ? HCG.ExecutableMaker.ProjectInspection.BuildRoutes.TheosDeb : null);
+            previous.Settings.Native is { Kind: NativeProjectKind.Theos } ? HCG.ExecutableMaker.ProjectInspection.BuildRoutes.TheosDeb
+            : previous.Settings.MacXcode is not null ? HCG.ExecutableMaker.ProjectInspection.BuildRoutes.XcodeMac : null);
         SelectedProject = ProjectOptions.FirstOrDefault(p => p.Path == previous.Settings.ProjectRelativePath) ?? SelectedProject;
         await PrepareConfigurationAsync();
         ApplySettings(previous.Settings);
@@ -472,11 +473,20 @@ public sealed partial class BuildWizardViewModel : PageViewModel
             AnalysisRows.Add(new("Swift packages", sa.Packages.Count > 0 ? string.Join(", ", sa.Packages.Select(p => p.DisplayDirectory)) : "None"));
             if (sa.MacXcodeProjects.Count > 0) AnalysisRows.Add(new("macOS Xcode projects", string.Join(", ", sa.MacXcodeProjects) + " (no application target)"));
         }
+        else if (a.Mobile is { } mob && a.Projects.Count == 0)
+        {
+            // An Xcode/Gradle/Flutter mobile app: built in Mobile Build Studio, not counted as a desktop project here.
+            AnalysisRows.Add(new("Mobile project", (mob.Ios?.WorkspacePath ?? mob.Ios?.ProjectPath ?? mob.DotNetIos?.ProjectPath ?? mob.ArtifactPath ?? a.PrimaryProjectPath ?? a.ProjectName) +
+                " — built in Mobile Build Studio"));
+        }
         else
         {
             AnalysisRows.Add(new("Solution", a.SolutionFiles.Count > 0 ? string.Join(", ", a.SolutionFiles) : "None (project files only)"));
             AnalysisRows.Add(new("Projects found", a.Projects.Count.ToString()));
         }
+        // Other buildable apps in this folder, each with its own route (e.g. HCG LifeOS's macOS app next to its iPhone app).
+        if (BuildRouteOptions.Count > 1)
+            AnalysisRows.Add(new("Build routes", string.Join("\n", BuildRouteOptions.Select(r => r.Label))));
         if (a.GlobalJsonSdkVersion is { } gj) AnalysisRows.Add(new("global.json SDK", $"{gj} (rollForward: {a.GlobalJsonRollForward ?? "patch"})"));
         var outputsNote = a is { InspectorId: "node", Node: { } nn } && nn.Projects.All(p => p.Kind != NodeProjectKind.ElectronDesktop) && a.RecommendedFormats.Count > 0
             ? " — after Create desktop application" : "";
@@ -489,7 +499,7 @@ public sealed partial class BuildWizardViewModel : PageViewModel
         // C/C++: every project is listed — executable targets, Makefile/source projects to configure, and Theos or
         // unsupported projects (explained, never buildable). Libraries are not entries: they are listed in the panel.
         var native = a.InspectorId == "native";
-        foreach (var p in a.Projects.Where(p => native || p.IsRunnableApplication || p.IsDesktopConversionCandidate || webApps.Contains(p.RelativePath))) ProjectOptions.Add(new ProjectChoice(p));
+        foreach (var p in a.Projects.Where(p => native || p.IsRunnableApplication || p.IsDesktopConversionCandidate || webApps.Contains(p.RelativePath))) ProjectOptions.Add(new ProjectChoice(p, XcodeChoiceDetail(a, p)));
         // Several Swift packages: the user chooses (never silently the first). Otherwise keep the existing behaviour.
         SelectedProject = ProjectOptions.FirstOrDefault(p => p.Path == a.PrimaryProjectPath)
                           ?? (a.Swift is { Packages.Count: > 0 } || (a.InspectorId is "node" or "native" && ProjectOptions.Count > 1) ? null : ProjectOptions.FirstOrDefault());

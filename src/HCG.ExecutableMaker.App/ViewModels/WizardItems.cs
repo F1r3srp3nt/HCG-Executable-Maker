@@ -62,10 +62,12 @@ public sealed record IconNote(string Text, string Tone)
     public bool IsError => Tone == "error";
 }
 
-public sealed class ProjectChoice(DetectedProject project)
+public sealed class ProjectChoice(DetectedProject project, string? detail = null)
 {
     public DetectedProject Project { get; } = project;
-    public string Name => $"{Project.Name}  ·  {Project.ApplicationType}";
+    /// <summary>Shown after the name instead of the application type when set (an Xcode app target: target and bundle ID).</summary>
+    public string? Detail { get; } = detail;
+    public string Name => $"{Project.Name}  ·  {Detail ?? Project.ApplicationType}";
     public string Path => Project.RelativePath;
     public override string ToString() => Name;
 }

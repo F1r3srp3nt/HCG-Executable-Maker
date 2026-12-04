@@ -45,7 +45,9 @@ public sealed partial class BuildWizardViewModel
     public string ProjectPickerLabel => IsSwiftProject ? "SWIFT PACKAGE TO BUILD" : "PROJECT TO BUILD";
     public string ProjectPickerPlaceholder => IsSwiftProject ? "Choose a Swift package…"
         : IsNativeProject && ProjectOptions.Count > 0 ? "Choose an executable target or C/C++ project…"
-        : ProjectOptions.Count > 0 ? "Choose a project…" : "No runnable application project found";
+        : ProjectOptions.Count > 0 ? "Choose a project…"
+        : IsMobileProject ? (HasBuildRoutes ? "Built in Mobile Build Studio — or choose another Build route above" : "Built in Mobile Build Studio — use Open in Mobile Build Studio above")
+        : "No runnable application project found";
 
     public SwiftPackageInfo? SelectedSwiftPackage =>
         Analysis?.Swift?.Packages.FirstOrDefault(p => SelectedProject is not null && p.ManifestPath == SelectedProject.Path);
