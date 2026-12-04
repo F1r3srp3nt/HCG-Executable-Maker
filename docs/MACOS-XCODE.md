@@ -88,6 +88,16 @@ HCGExecutableMaker --xcode-mac <repo> --project App/LifeOS.xcodeproj --scheme Li
 `--scheme` also selects the app target that scheme builds (or pass `--target`). Without it, the project's first app
 target is used.
 
+In New Build, it works the same way. Choosing a scheme in the Xcode panel selects the app target it builds, and choosing
+a target under **Project to build** selects its scheme. Each target is listed with its bundle ID:
+
+- **HCG LifeOS · target LifeOS Release · com.hakmicapitalgroup.lifeos.release** builds `HCG LifeOS.app`.
+- **LifeOS · target LifeOS · com.hakmicapitalgroup.lifeos** is the Founder Beta (`LIFEOS_FOUNDER_BETA`). It builds
+  `LifeOS.app`, shown as "HCG LifeOS Beta".
+
+The two editions have different bundle IDs and therefore separate sandbox containers
+(`~/Library/Containers/<bundle ID>`). Building never opens or changes either one.
+
 ## Signing, quarantine and identity
 
 - The app keeps the signature Xcode applied with the project's own settings. MotionWallpaper is **ad hoc** signed

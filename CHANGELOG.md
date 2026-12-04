@@ -11,6 +11,14 @@ All notable changes to HCG Executable Maker. Format based on [Keep a Changelog](
   inside the imported source; paths that leave it are not followed.
 - `--xcode-mac --scheme S` built S with the project's *first* app target's identity. It now uses the target that S builds,
   and `--target` chooses one explicitly.
+- **New Build: the scheme and the app target always match.** Previously, choosing scheme "LifeOS" in the Xcode panel left
+  the target "LifeOS Release" selected. xcodebuild then built the Founder Beta while Maker expected HCG LifeOS.app with
+  the release bundle ID.
+  - Choosing a scheme now selects the app target that scheme builds.
+  - Choosing a target under Project to build keeps the scheme only if it builds that target.
+  - Command line and New Build share one rule (`MacXcodeProjectAnalyzer.TargetBuiltBy`).
+- Each Xcode app target under Project to build names its target and bundle ID (for example, "HCG LifeOS · target LifeOS
+  Release · com.hakmicapitalgroup.lifeos.release"), so the two editions cannot be confused.
 
 ### Added
 - **macOS app route**: a macOS Xcode app in a repository led by another project (HCG LifeOS: the iPhone Companion leads)

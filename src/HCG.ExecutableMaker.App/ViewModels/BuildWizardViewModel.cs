@@ -499,7 +499,7 @@ public sealed partial class BuildWizardViewModel : PageViewModel
         // C/C++: every project is listed — executable targets, Makefile/source projects to configure, and Theos or
         // unsupported projects (explained, never buildable). Libraries are not entries: they are listed in the panel.
         var native = a.InspectorId == "native";
-        foreach (var p in a.Projects.Where(p => native || p.IsRunnableApplication || p.IsDesktopConversionCandidate || webApps.Contains(p.RelativePath))) ProjectOptions.Add(new ProjectChoice(p));
+        foreach (var p in a.Projects.Where(p => native || p.IsRunnableApplication || p.IsDesktopConversionCandidate || webApps.Contains(p.RelativePath))) ProjectOptions.Add(new ProjectChoice(p, XcodeChoiceDetail(a, p)));
         // Several Swift packages: the user chooses (never silently the first). Otherwise keep the existing behaviour.
         SelectedProject = ProjectOptions.FirstOrDefault(p => p.Path == a.PrimaryProjectPath)
                           ?? (a.Swift is { Packages.Count: > 0 } || (a.InspectorId is "node" or "native" && ProjectOptions.Count > 1) ? null : ProjectOptions.FirstOrDefault());

@@ -9,12 +9,44 @@ namespace HCG.ExecutableMaker.UiDriver;
 /// Configure → Package → Build → Results. Options: --project path.xcodeproj, --scheme NAME, --configuration NAME,
 /// --arch arm64|universal|x64, --formats app,zip,dmg, --expect-bundle-id ID, --expect-version V,
 /// --expect-blocked-host (on a non-Mac: recognised, never buildable), --cancel-after-seconds N (cancellation test).
+/// A folder led by another project (HCG LifeOS: the iPhone Companion leads): --build-route xcode-macos chooses the macOS
+/// route after the leading route is checked (--expect-lead-project PATH: the leading project, e.g. the Companion's).
+/// --scheme-targets "S1=T1;S2=T2": choosing each scheme selects that app target, and choosing each target selects its
+/// scheme back. --expect-target T, --expect-product NAME.app: the target and product of the scheme that is built.
 /// Writes &lt;prefix&gt;-artifacts.txt (app, zip, dmg, output folder) and &lt;prefix&gt;-build.json.
 /// </summary>
 internal static partial class Program
 {
     private static async Task<int> RunXcodeMacAsync(BuildWizardViewModel wizard, HostEnvironment host, string output)
     {
+        if (Arg("build-route") is { } wantRoute)
+        {
+            var lead = wizard.Analysis!;
+            Log($"Inspection (leading route): {lead.InspectorId} · {lead.ApplicationType} · {lead.Support} — {lead.SupportSummary}");
+            foreach (var d in lead.Diagnostics) Log($"  {d.Severity}: {d.Message}{(d.Path is null ? "" : " (" + d.Path + ")")}");
+            foreach (var row in wizard.AnalysisRows) Log($"  {row.Label}: {row.Value.Replace("\n", " | ")}");
+            foreach (var r in wizard.BuildRouteOptions) Log($"Build route offered: {r.Label} — {r.Description}");
+            Check(wizard.HasBuildRoutes, "Build route choice shown: " + string.Join(" | ", wizard.BuildRouteOptions.Select(r => r.Label)));
+            Check(wizard.BuildRouteOptions.Any(r => r.Id == HCG.ExecutableMaker.ProjectInspection.BuildRoutes.XcodeIpa), $"“{HCG.ExecutableMaker.ProjectInspection.BuildRoutes.XcodeIpaLabel}” offered");
+            Check(wizard.BuildRouteOptions.Any(r => r.Id == HCG.ExecutableMaker.ProjectInspection.BuildRoutes.XcodeMac), $"“{HCG.ExecutableMaker.ProjectInspection.BuildRoutes.XcodeMacLabel}” offered");
+            if (wizard.SelectedBuildRoute?.Id == HCG.ExecutableMaker.ProjectInspection.BuildRoutes.XcodeIpa)
+            {
+                Check(wizard.IsMobileProject && !wizard.CanConfigure, "iOS route: the iPhone app, built in Mobile Build Studio (not in New Build)");
+                if (Arg("expect-lead-project") is { } lp)
+                    Check(lead.Mobile?.Ios?.ProjectPath == lp || lead.Mobile?.Ios?.WorkspacePath == lp, $"iOS route project {lead.Mobile?.Ios?.WorkspacePath ?? lead.Mobile?.Ios?.ProjectPath} (expected {lp})");
+            }
+            NoProjectsFoundZero(wizard, "leading route");
+            Log("Project picker: " + wizard.ProjectPickerPlaceholder);
+            Shot("route-lead");
+            var route = wizard.BuildRouteOptions.FirstOrDefault(r => r.Id == wantRoute || r.Label == wantRoute);
+            Check(route is not null, $"Build route {wantRoute} offered");
+            if (route is null) return 1;
+            wizard.SelectedBuildRoute = route;
+            Log($"Build route chosen: {route.Label}");
+            NoProjectsFoundZero(wizard, route.Label);
+            // The iOS route stays offered next to the chosen one.
+            Check(wizard.BuildRouteOptions.Any(r => r.Id == HCG.ExecutableMaker.ProjectInspection.BuildRoutes.XcodeIpa), "The iOS route stays available after choosing the macOS route");
+        }
         var a = wizard.Analysis!;
         Log($"Inspection: {a.InspectorId} · {a.ApplicationType} · {a.Language} · {a.Framework} · {a.Runtime} · {a.Support} — {a.SupportSummary}");
         foreach (var d in a.Diagnostics) Log($"  {d.Severity}: {d.Message}{(d.Path is null ? "" : " (" + d.Path + ")")}");
@@ -29,6 +61,36 @@ internal static partial class Program
         LogXcode(wizard);
         Shot("xcode-inspect");
 
+        if (Arg("scheme-targets") is { } pairs)
+        {
+            foreach (var pair in pairs.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var (s, t) = (pair[..pair.IndexOf('=')], pair[(pair.IndexOf('=') + 1)..]);
+                Check(wizard.XcodeSchemes.Contains(s), $"Scheme {s} offered");
+                wizard.SelectedXcodeScheme = s;
+                var sel = wizard.SelectedXcodeTarget;
+                Check(sel?.Name == t, $"Scheme {s} selects app target {sel?.Name} → {sel?.ProductName}.app · {sel?.BundleIdentifier} · {sel?.DisplayName} (expected {t}); Project to build: {wizard.SelectedProject?.Name}");
+                LogXcode(wizard);
+                Shot("xcode-scheme-" + s.Replace(' ', '-'));
+            }
+            foreach (var o in wizard.ProjectOptions.ToList())
+            {
+                wizard.SelectedProject = o;
+                var t = wizard.SelectedXcodeTarget;
+                var expected = pairs.Split(';', StringSplitOptions.TrimEntries).Select(x => x.Split('=')).FirstOrDefault(x => x.Length == 2 && x[1] == t?.Name)?[0];
+                Check(expected is null || wizard.SelectedXcodeScheme == expected, $"Choosing {o.Name} selects scheme {wizard.SelectedXcodeScheme} (expected {expected ?? "any"})");
+            }
+        }
+        if (Arg("scheme") is { } wantedScheme)
+        {
+            Check(wizard.XcodeSchemes.Contains(wantedScheme), $"Scheme {wantedScheme} offered");
+            wizard.SelectedXcodeScheme = wantedScheme;
+        }
+        if (Arg("expect-target") is { } et) Check(wizard.SelectedXcodeTarget?.Name == et, $"App target {wizard.SelectedXcodeTarget?.Name} (expected {et})");
+        if (Arg("expect-product") is { } ep) Check($"{wizard.SelectedXcodeTarget?.ProductName}.app" == ep, $"Product {wizard.SelectedXcodeTarget?.ProductName}.app (expected {ep})");
+        if (Arg("expect-project-path") is { } epp) Check(wizard.SelectedXcodeProject?.ProjectPath == epp, $"Xcode project {wizard.SelectedXcodeProject?.ProjectPath} (expected {epp})");
+        LogXcode(wizard);
+
         if (_args.ContainsKey("expect-blocked-host"))
         {
             Check(host.Platform != TargetPlatform.MacOS, "Blocked-host check runs on a non-Mac host");
@@ -38,7 +100,6 @@ internal static partial class Program
             return Failures.Count == 0 ? 0 : 1;
         }
 
-        if (Arg("scheme") is { } scheme) { Check(wizard.XcodeSchemes.Contains(scheme), $"Scheme {scheme} offered"); wizard.SelectedXcodeScheme = scheme; }
         if (Arg("configuration") is { } config) { Check(wizard.XcodeConfigurations.Contains(config), $"Configuration {config} offered"); wizard.SelectedXcodeConfiguration = config; }
         Check(wizard.SelectedXcodeConfiguration == (Arg("configuration") ?? "Release"), $"Configuration: {wizard.SelectedXcodeConfiguration}");
         foreach (var x in wizard.XcodeArchitectures) Log($"Architecture offered: {x.Name}");
@@ -124,6 +185,8 @@ internal static partial class Program
             if (art.Verification == VerificationStatus.Failed) Failures.Add($"Artifact {art.Path} failed verification");
         }
         string? Path_(PackagingFormat f) => result.Artifacts.FirstOrDefault(x => x.Format == f)?.Path;
+        if (Arg("expect-product") is { } product)
+            Check(Path.GetFileName(Path_(PackagingFormat.MacAppBundle)?.TrimEnd('/') ?? "") == product, $"Built {Path_(PackagingFormat.MacAppBundle)} (expected {product})");
         var outputRoot = Path.GetDirectoryName(Path_(PackagingFormat.MacAppBundle)?.TrimEnd('/') ?? "") ?? "";
         File.WriteAllText(Path.Combine(output, $"{_prefix}-artifacts.txt"),
             string.Join("\n", Path_(PackagingFormat.MacAppBundle) ?? "", Path_(PackagingFormat.PortableZip) ?? "", Path_(PackagingFormat.MacDmg) ?? "", outputRoot) + "\n");
@@ -134,6 +197,10 @@ internal static partial class Program
         }, new JsonSerializerOptions { WriteIndented = true }));
         return result.Status == BuildStatus.Succeeded && Failures.Count == 0 ? 0 : 1;
     }
+
+    /// <summary>A .NET-only "Projects found: 0" row is never shown for an Xcode/mobile route.</summary>
+    private static void NoProjectsFoundZero(BuildWizardViewModel wizard, string where) =>
+        Check(!wizard.AnalysisRows.Any(r => r.Label == "Projects found" && r.Value.Trim() == "0"), $"No “Projects found: 0” row ({where}): " + string.Join(" · ", wizard.AnalysisRows.Select(r => $"{r.Label}: {r.Value.Replace("\n", " | ")}")));
 
     private static void LogXcode(BuildWizardViewModel wizard)
     {

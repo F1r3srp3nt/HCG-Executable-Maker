@@ -173,6 +173,10 @@ public sealed class MultiPlatformRoutesTests : IDisposable
         var founder = xp.AppTargets.Single(t => t.Name == "Desk");
         Assert.Equal("Desk", MacXcodeProjectAnalyzer.SchemeFor(xp, founder)!.Name);
         Assert.Equal("Desk Release", MacXcodeProjectAnalyzer.SchemeFor(xp, xp.AppTargets.Single(t => t.Name == "Desk Release"))!.Name);
+        // A chosen scheme selects the app target it builds (New Build and --scheme): never the other edition's target.
+        Assert.Equal(("Desk Release", "Example Desk"), MacXcodeProjectAnalyzer.TargetBuiltBy(xp, "Desk Release") is { } r ? (r.Name, r.ProductName) : default);
+        Assert.Same(founder, MacXcodeProjectAnalyzer.TargetBuiltBy(xp, "Desk"));
+        Assert.Null(MacXcodeProjectAnalyzer.TargetBuiltBy(xp, "Nonexistent"));
 
         var options = new MacXcodeBuildOptions
         {

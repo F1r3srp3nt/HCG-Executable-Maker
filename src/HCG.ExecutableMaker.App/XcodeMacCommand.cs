@@ -78,7 +78,7 @@ internal static class XcodeMacCommand
         // The app target: --target, else the one the chosen --scheme builds (HCG LifeOS: scheme "LifeOS Release" builds
         // the target "LifeOS Release", not the Founder Beta target "LifeOS"), else the project's first app target.
         var target = Arg("--target") is { } wantedTarget ? xp.AppTargets.FirstOrDefault(t => t.Name == wantedTarget)
-            : Arg("--scheme") is { } wantedScheme ? xp.AppTargets.FirstOrDefault(t => MacXcodeProjectAnalyzer.SchemeFor(xp, t)?.Name == wantedScheme) ?? xp.AppTargets[0]
+            : Arg("--scheme") is { } wantedScheme ? MacXcodeProjectAnalyzer.TargetBuiltBy(xp, wantedScheme) ?? xp.AppTargets[0]
             : xp.AppTargets[0];
         if (target is null) { Console.Error.WriteLine($"No app target {Arg("--target")} in {xp.ProjectPath}; found: {string.Join(", ", xp.AppTargets.Select(t => t.Name))}"); return 2; }
         foreach (var p in mx.Projects)

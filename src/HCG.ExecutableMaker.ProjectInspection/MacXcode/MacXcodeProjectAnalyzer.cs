@@ -325,6 +325,18 @@ public static partial class MacXcodeProjectAnalyzer
     /// The scheme to build an app target with: a scheme that builds it (shared first), else one named after the target.
     /// Null when the project has no scheme for it (xcodebuild then creates one named after the target).
     /// </summary>
+    /// <summary>
+    /// The app target a scheme builds: the one its build action archives, or the target it is named after when it lists
+    /// none (HCG LifeOS: "LifeOS Release" → target "LifeOS Release", product HCG LifeOS.app; "LifeOS" → the Founder Beta
+    /// target "LifeOS"). Null when that is not exactly one app target of the project.
+    /// </summary>
+    public static MacXcodeTargetInfo? TargetBuiltBy(MacXcodeProjectInfo project, string schemeName)
+    {
+        var scheme = project.Schemes.FirstOrDefault(s => s.Name == schemeName);
+        var built = project.AppTargets.Where(t => scheme is { ArchiveTargets.Count: > 0 } ? scheme.ArchiveTargets.Contains(t.Name) : t.Name == schemeName).ToList();
+        return built.Count == 1 ? built[0] : null;
+    }
+
     public static IosSchemeInfo? SchemeFor(MacXcodeProjectInfo project, MacXcodeTargetInfo target) =>
         project.Schemes.FirstOrDefault(s => s.ArchiveTargets.Contains(target.Name))
         ?? project.Schemes.FirstOrDefault(s => s.Name == target.Name);
