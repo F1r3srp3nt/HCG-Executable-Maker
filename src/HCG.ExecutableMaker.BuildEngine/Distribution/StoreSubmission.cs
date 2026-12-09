@@ -16,8 +16,11 @@ namespace HCG.ExecutableMaker.BuildEngine.Distribution;
 /// </list>
 /// Build provenance (source commit, build provider, toolchain, validation report) is kept apart under
 /// <c>provenance</c>. It is sent only where the Store accepts it (Ship to Store v2), and it always stays in each file's
-/// Release Passport. Nothing in the manifest publishes. <c>--ship-to-store --manifest</c> creates the private draft
-/// from it after the file checks pass again.
+/// Release Passport. The optional <c>privacy</c> member is the release's <c>hcg.privacy-manifest</c> v1: what Executable
+/// Maker detected in the files (permissions, network hosts, dependency names; origin "automated"), sent to HCG Store after
+/// the draft is created. Readers that predate it ignore it, and <see cref="Load"/> accepts manifests with or without it.
+/// Nothing in the manifest publishes. <c>--ship-to-store --manifest</c> creates the private draft from it after the file
+/// checks pass again.
 /// </summary>
 public static class StoreSubmission
 {
@@ -31,10 +34,13 @@ public static class StoreSubmission
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    public static async Task<JsonObject> CreateAsync(StoreReleaseRequest release, IReadOnlyList<string> files, IProcessRunner runner, CancellationToken ct = default)
+    /// <param name="privacyDeclarationVersion">Optional <c>major.minor</c>: the privacy declaration the publisher believes covers this build.</param>
+    public static async Task<JsonObject> CreateAsync(StoreReleaseRequest release, IReadOnlyList<string> files, IProcessRunner runner, CancellationToken ct = default, string? privacyDeclarationVersion = null)
     {
         if (release.Eligibility != "private") throw new InvalidOperationException("A submission manifest asks for a private draft only; eligibility is decided at approval in HCG Store.");
+        if (PrivacyManifest.DeclarationVersionProblem(privacyDeclarationVersion) is { } dvProblem) throw new InvalidOperationException(dvProblem);
         var artifacts = new JsonArray();
+        var candidates = new List<StoreArtifactCandidate>();
         var architectures = new SortedSet<string>(StringComparer.Ordinal);
         var minimumOs = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var path in files)
@@ -42,6 +48,7 @@ public static class StoreSubmission
             var c = await StoreArtifacts.DetectAsync(Path.GetFullPath(path), ct).ConfigureAwait(false);
             if (!c.IsSupported) throw new InvalidOperationException($"{c.FileName}: {string.Join(" ", c.Problems)}");
             c = c with { Signing = await StoreArtifacts.CheckSigningAsync(c, runner, ct).ConfigureAwait(false) };
+            candidates.Add(c);
             foreach (var a in c.Architectures) architectures.Add(a);
             if (c.MinimumOs is { } m) minimumOs.TryAdd(c.Platform!, m);
             var declare = new StoreArtifactRequest
@@ -79,10 +86,19 @@ public static class StoreSubmission
             ["createdBy"] = "HCG Executable Maker " + HostInfo.ProductVersion,
             ["publishes"] = false,
             ["note"] = "release and each artifact's declare are HCG Store publishing API bodies (a PRIVATE draft). declare holds only the fields every deployed HCG Store accepts; " +
-                       "provenance is sent where the Store accepts it (Ship to Store v2) and always stays in each file's Release Passport. Approval and publication are people's decisions in HCG Store.",
+                       "provenance is sent where the Store accepts it (Ship to Store v2) and always stays in each file's Release Passport. privacy holds only facts detected in the files (origin automated), " +
+                       "sent to the Store's release privacy gate after the draft is created. Approval and publication, and approval of privacy declarations, are people's decisions in HCG Store.",
             ["release"] = JsonSerializer.SerializeToNode(body, Json),
             ["artifacts"] = artifacts,
+            ["privacy"] = PrivacyManifest.Build(candidates, privacyDeclarationVersion),
         };
+    }
+
+    /// <summary>The manifest's <c>privacy</c> member (<c>hcg.privacy-manifest</c> v1), or null for a manifest made before it existed.</summary>
+    public static JsonObject? LoadPrivacy(string manifestPath)
+    {
+        var root = JsonNode.Parse(File.ReadAllText(manifestPath))?.AsObject() ?? throw new InvalidOperationException("The submission manifest is empty.");
+        return PrivacyManifest.FromSubmission(root);
     }
 
     public const string TestSignaturePolicy =

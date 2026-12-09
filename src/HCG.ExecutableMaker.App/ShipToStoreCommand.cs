@@ -33,6 +33,10 @@ namespace HCG.ExecutableMaker.App;
 /// --manifest &lt;store-submission.json&gt;   take the release and the files from a submission manifest (private draft only;
 ///                     a manifest of TEST-signed files only to a TEST Store on this computer: exit 8 otherwise)
 /// [--json-receipt &lt;file&gt;]   write the draft's receipt (release, status, Control Center link, artifacts) as JSON
+/// [--privacy-declaration-version &lt;major.minor&gt;]   the privacy declaration you believe covers this build (optional). The
+///                     privacy manifest (facts detected in the files, origin automated) is posted after the draft is created,
+///                     and HCG Store's release privacy status is printed. It never blocks the upload and never approves.
+/// --store-privacy --release &lt;id&gt;   the release privacy status HCG Store holds for an existing release (read only)
 /// --store-status      connection diagnostics: eleven separate checks with HCG Store's actual answers (redacted;
 ///                     changes nothing). Exit 0 when private drafts can be uploaded, 5 when not, 4 when unreachable.
 /// [--diagnostics-out &lt;file&gt;] also write the diagnostics text to a file; with --sign-in, signs in first when needed
@@ -95,6 +99,12 @@ internal static class ShipToStoreCommand
             Console.WriteLine($"Publishing mode {who.PublishingMode ?? "not stated"}; capabilities: {(flags is null ? "none stated" : StoreConnectionDiagnostics.FlagsText(flags))}");
             if (args.Contains("--store-catalogue")) return Catalogue(client, flags);
             if (args.Contains("--store-history")) return History(client, Arg("--product") ?? throw new ArgumentException("--store-history needs --product"));
+            if (args.Contains("--store-privacy"))
+            {
+                var status = ReleasePrivacyOutcome.GetAsync(client, Arg("--release") ?? throw new ArgumentException("--store-privacy needs --release"), CancellationToken.None).GetAwaiter().GetResult();
+                PrintPrivacy(status);
+                return status.State == ReleasePrivacyState.Failed ? 4 : 0;
+            }
             StoreOperations? ops = null;
             try { ops = client.CapabilitiesAsync().GetAwaiter().GetResult().Operations; } catch (HcgStoreException) { }
             var contract = new StoreContract(flags, ops);
@@ -215,6 +225,16 @@ internal static class ShipToStoreCommand
             };
             if (manifest is null && Compare(client, product, history, request.EditionId, request.Channel, request.Version, request.Build, files) is { Blocked: true } && continueRelease is null)
                 return 6;
+            // The release's privacy manifest: the submission manifest's own (files unchanged, checked above), else built from
+            // what was detected in the files now. Facts only (origin automated); the declaration version is the person's.
+            var declarationVersion = Arg("--privacy-declaration-version");
+            if (PrivacyManifest.DeclarationVersionProblem(declarationVersion) is { } dvProblem) throw new ArgumentException(dvProblem);
+            var privacyManifest = Arg("--manifest") is { } mfp && StoreSubmission.LoadPrivacy(Path.GetFullPath(mfp)) is { } fromManifest
+                ? (declarationVersion is null ? fromManifest : PrivacyManifest.WithDeclarationVersion(fromManifest, declarationVersion))
+                : PrivacyManifest.Build(files, declarationVersion);
+            Console.WriteLine("Privacy manifest (hcg.privacy-manifest v1, detected by Executable Maker, origin automated):");
+            foreach (var line in PrivacyManifest.Summary(privacyManifest)) Console.WriteLine("  " + line);
+            if (continueRelease is not null) Console.WriteLine("  (continuing an existing draft: the manifest is not sent again; its privacy status is read)");
             if ((args.Contains("--make-current") || args.Contains("--supersede-compatible")) && request.PublicationRequest is null && request.SupersedePreviousOnPublish is null)
                 Console.WriteLine("Publication request: this HCG Store does not take publication requests; nothing was asked. Ask the publisher in HCG Store.");
             var meters = new Dictionary<string, (DateTime At, long Bytes)>();
@@ -230,7 +250,7 @@ internal static class ShipToStoreCommand
                     }
                     if (p.State != ShipItemState.Uploading || p.Detail is not null || p.Received == p.Total || speed.Length > 0) Console.WriteLine($"  {p.FileName}: {p.State} {p.Received:N0}/{p.Total:N0}{speed} {p.Detail}");
                 }),
-                CancellationToken.None).GetAwaiter().GetResult();
+                CancellationToken.None, privacyManifest).GetAwaiter().GetResult();
             var r = result.Release;
             if (result.ContinuedExistingDraft) Console.WriteLine($"Continued the existing draft {r.Id} (same version, build and details): no second release was created.");
             Console.WriteLine($"Release {r.Id}: {r.ProductTitle ?? r.ProductId} {r.Version} build {r.Build} — {r.Status}; requested {r.RequestedEligibility}; distribution {r.Distribution}");
@@ -240,6 +260,7 @@ internal static class ShipToStoreCommand
                                                              (a.Kind is null ? "" : $" · {StoreArtifacts.KindName(a.Kind)}{(a.KindCheckedByStore ? " (checked by HCG Store)" : "")}") +
                                                              (a.Readiness is { } rd ? $"\n    HCG Store: {rd.Label}" : ""));
             foreach (var i in result.Items.Where(i => i.Passport is not null)) Console.WriteLine($"  {i.FileName}: Release Passport {i.Passport}");
+            if (result.Privacy is { } privacy) PrintPrivacy(privacy);
             Console.WriteLine($"Review in HCG Store: {r.ReviewUrl}");
             if (Arg("--json-receipt") is { } receiptPath)
             {
@@ -251,6 +272,11 @@ internal static class ShipToStoreCommand
                     controlCenterUrl = r.ReviewUrl, continuedExistingDraft = result.ContinuedExistingDraft,
                     testSignature = Arg("--manifest") is { } mfr && StoreSubmission.IsTestSignature(Path.GetFullPath(mfr)),
                     artifacts = r.Artifacts.Select(a => new { file = a.FileName, status = a.Status, sha256 = a.Sha256 ?? a.DeclaredSha256 }),
+                    privacy = result.Privacy is not { } pv ? null : new
+                    {
+                        state = pv.State.ToString().ToLowerInvariant(), covered = pv.Status?.Covered, reviewRequired = pv.Status?.ReviewRequired,
+                        declaration = pv.Status?.Declaration, reasons = pv.Status?.Reasons, problem = pv.State == ReleasePrivacyState.Unsupported ? ReleasePrivacyOutcome.UnsupportedText : pv.Problem,
+                    },
                 }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web) { WriteIndented = true }));
                 Console.WriteLine($"Receipt: {Path.GetFullPath(receiptPath)}");
             }
@@ -287,6 +313,13 @@ internal static class ShipToStoreCommand
             Console.Error.WriteLine(ex.Message);
             return 2;
         }
+    }
+
+    /// <summary>The release privacy status as HCG Store answered it (or why it is unknown).</summary>
+    private static void PrintPrivacy(ReleasePrivacyOutcome privacy)
+    {
+        Console.WriteLine($"Privacy: {privacy.Headline}");
+        foreach (var line in privacy.Lines()) Console.WriteLine("  " + line);
     }
 
     /// <summary>The authorised catalogue with official metadata and each product's history, as HCG Store answers.</summary>

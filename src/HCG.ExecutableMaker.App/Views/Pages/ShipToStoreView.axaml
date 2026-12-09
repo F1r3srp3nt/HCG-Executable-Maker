@@ -213,6 +213,10 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
+          <StackPanel Spacing="4" IsVisible="{Binding HasSelectedReleasePrivacy}">
+            <TextBlock Classes="formlabel" Text="PRIVACY STATUS OF THE SELECTED RELEASE (FROM HCG STORE)" />
+            <Border Classes="inset"><SelectableTextBlock FontSize="12.5" Text="{Binding SelectedReleasePrivacy}" TextWrapping="Wrap" /></Border>
+          </StackPanel>
 
           <TextBlock Classes="formlabel" Text="VERSION COMPARISON" />
           <Border Classes="inset"><SelectableTextBlock FontSize="12.5" Text="{Binding ComparisonSummary}" TextWrapping="Wrap" /></Border>
@@ -283,6 +287,13 @@
             <TextBlock TextWrapping="Wrap" Text="Supersede the previous compatible release (same channel; only releases whose every platform and architecture this one provides)." />
           </CheckBox>
           <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="{Binding PublicationRequestNote}" />
+          <TextBlock Classes="formlabel" Text="PRIVACY MANIFEST (DETECTED IN THE FILES; SENT AFTER THE DRAFT IS CREATED)" />
+          <Border Classes="inset"><SelectableTextBlock FontSize="12.5" Text="{Binding PrivacyDetected}" TextWrapping="Wrap" /></Border>
+          <Grid ColumnDefinitions="220,12,*">
+            <TextBox Text="{Binding PrivacyDeclarationVersion}" Watermark="Declaration version (optional, e.g. 1.0)" />
+            <TextBlock Grid.Column="2" Classes="muted" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                       Text="Facts only (origin automated): a list that is not detected is not a statement that there is none. HCG Store compares them with the product's privacy declaration; a person approves declarations in HCG Store." />
+          </Grid>
           <ItemsControl ItemsSource="{Binding Discrepancies}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:StudioFindingItem">
@@ -373,6 +384,7 @@
           </WrapPanel>
           <TextBlock FontSize="12.5" Text="{Binding ReleaseStatus}" TextWrapping="Wrap" />
           <TextBlock FontSize="12.5" Text="{Binding ReleaseManagerStage}" TextWrapping="Wrap" />
+          <Border Classes="inset" IsVisible="{Binding HasPrivacyStatus}"><SelectableTextBlock FontSize="12.5" Text="{Binding PrivacyStatus}" TextWrapping="Wrap" /></Border>
           <SelectableTextBlock Classes="mono muted" FontSize="11.5" Text="{Binding ReviewUrl}" />
           <TextBlock FontSize="12.5" Text="{Binding Summary}" TextWrapping="Wrap" />
         </StackPanel>

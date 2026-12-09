@@ -263,6 +263,10 @@ public sealed partial class ShipToStoreViewModel(
     public bool CanUseHcgRepo => SelectedProduct?.HcgRepo.Count > 0;
     [ObservableProperty] private bool _alsoHcgRepo;
     [ObservableProperty] private bool _makeCurrent;
+    /// <summary>Optional major.minor: the privacy declaration the person believes covers this build (sent in the privacy manifest).</summary>
+    [ObservableProperty] private string _privacyDeclarationVersion = "";
+    /// <summary>What Executable Maker detected in the files for the privacy manifest (facts only; absent lists are "not detected").</summary>
+    [ObservableProperty] private string _privacyDetected = "Add files to see what Executable Maker detects for the privacy manifest.";
     [ObservableProperty] private bool _supersedeCompatible;
     public bool CanRequestPublication => Contract.PublicationChoice;
     public string PublicationRequestNote => Contract.Lifecycle
@@ -297,6 +301,12 @@ public sealed partial class ShipToStoreViewModel(
     [ObservableProperty] private bool _canSubmit;
     [ObservableProperty] private string? _summary;
     [ObservableProperty] private string? _releaseManagerStage;
+    /// <summary>HCG Store's release privacy status for the uploaded release (or why it is unknown).</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasPrivacyStatus))] private string? _privacyStatus;
+    public bool HasPrivacyStatus => PrivacyStatus is not null;
+    /// <summary>HCG Store's release privacy status for the release selected in the history.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSelectedReleasePrivacy))] private string? _selectedReleasePrivacy;
+    public bool HasSelectedReleasePrivacy => SelectedReleasePrivacy is not null;
     public ObservableCollection<SyncItem> Sync { get; } = [];
     [ObservableProperty] private string? _syncNote;
     private CancellationTokenSource? _cts;
@@ -495,6 +505,8 @@ public sealed partial class ShipToStoreViewModel(
         Findings.Clear();
         Discrepancies.Clear();
         var files = Files.Where(f => f.Candidate.IsSupported).Select(f => f.Candidate).ToList();
+        PrivacyDetected = files.Count == 0 ? "Add files to see what Executable Maker detects for the privacy manifest."
+            : string.Join("\n", PrivacyManifest.Summary(PrivacyManifest.Build(files, null)).SkipLast(1));
         if (SelectedProduct is null) { Comparison = null; ComparisonSummary = "Select a product to compare versions."; return; }
         var c = DistributionStudio.Compare(SelectedProduct, _history, SelectedEdition?.Id, Channel?.Value ?? "beta", Version, Build, files, _latestLocalVersion,
             Operation == DistributionOperation.AddToListedProduct ? SelectedRelease?.Release.Id : null);
@@ -523,7 +535,18 @@ public sealed partial class ShipToStoreViewModel(
         AvailabilityAction = null;
         RequestConfirm = "";
         RequestResult = null;
+        SelectedReleasePrivacy = null;
+        if (value is not null) _ = LoadReleasePrivacyAsync(value.Release.Id);
         if (Operation == DistributionOperation.AddToListedProduct) PlanAddition();
+    }
+
+    /// <summary>The selected release's privacy status, read from HCG Store (GET …/releases/:id/privacy). Read only.</summary>
+    private async Task LoadReleasePrivacyAsync(string releaseId)
+    {
+        if (Client() is not { } client || account.Status != HcgAccountStatus.SignedIn) return;
+        SelectedReleasePrivacy = "Reading the privacy status from HCG Store…";
+        var outcome = await ReleasePrivacyOutcome.GetAsync(client, releaseId, CancellationToken.None);
+        if (SelectedRelease?.Release.Id == releaseId) SelectedReleasePrivacy = outcome.Text;
     }
 
     private void PlanAddition()
@@ -714,6 +737,7 @@ public sealed partial class ShipToStoreViewModel(
         if (Eligibility?.Value == "public" && Files.Where(f => !f.Candidate.Readiness.OrdinaryInstall).ToList() is { Count: > 0 } limited
             && !await dialogs.ConfirmAsync("Not ready for ordinary installation", string.Join("\n", limited.Select(f => $"• {f.FileName}: {f.Candidate.Readiness.Label}")) +
                 "\n\nYou asked for a public release. HCG Store shows these labels to approvers and customers, and refuses public approval of unsigned iOS device builds. Upload the draft anyway?", "Upload draft")) return;
+        if (PrivacyManifest.DeclarationVersionProblem(PrivacyDeclarationVersion) is { } dvProblem) { await dialogs.AlertAsync("Privacy declaration version", dvProblem + " Leave it empty if you do not know it."); return; }
         if (Client() is not { } client) return;
         if (StoreSessionPolicy.Refusal(account.Configuration, client.Origin) is { } refusal) { await dialogs.AlertAsync("Not sent", refusal); return; }
         IsShipping = true;
@@ -754,8 +778,10 @@ public sealed partial class ShipToStoreViewModel(
             // Add to a listed product: an open draft takes the files; otherwise a new revision draft is created.
             var existing = ReleaseId ?? (Operation == DistributionOperation.AddToListedProduct && SelectedRelease?.Release is { Status: "draft" } open ? open.Id : null)
                                      ?? Comparison?.ContinuesDraft?.Id;
-            var result = await service.ShipAsync(Request(), Files.Select(f => f.Candidate).ToList(), existing, progress, _cts.Token);
+            var candidates = Files.Select(f => f.Candidate).ToList();
+            var result = await service.ShipAsync(Request(), candidates, existing, progress, _cts.Token, PrivacyManifest.Build(candidates, PrivacyDeclarationVersion));
             ShowRelease(result.Release);
+            PrivacyStatus = result.Privacy?.Text;
             await SyncReleaseManagerAsync(client, result.Release.Id);
             Summary = (result.ContinuedExistingDraft ? "Continued the existing draft for this version and build (no second release was created). " : "") + (result.AllVerified
                 ? $"All {result.Items.Count} file(s) are in HCG Store, verified by SHA-256. The release is a private draft until you submit it and an approver approves it in HCG Store."
@@ -835,7 +861,7 @@ public sealed partial class ShipToStoreViewModel(
     [RelayCommand]
     private void NewRelease()
     {
-        ReleaseId = null; ReviewUrl = null; ReleaseStatus = ""; Summary = null; CanSubmit = false; ReleaseManagerStage = null;
+        ReleaseId = null; ReviewUrl = null; ReleaseStatus = ""; Summary = null; CanSubmit = false; ReleaseManagerStage = null; PrivacyStatus = null;
         foreach (var f in Files) { f.State = "Ready to upload"; f.Progress = 0; f.Detail = null; f.Tone = "neutral"; f.Speed = null; f.SyncState = "local"; }
     }
 

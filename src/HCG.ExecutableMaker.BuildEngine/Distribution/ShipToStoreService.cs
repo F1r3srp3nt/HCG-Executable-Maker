@@ -15,6 +15,8 @@ public sealed record ShipResult(StoreRelease Release, IReadOnlyList<ShipItemProg
 {
     /// <summary>The draft already existed (an earlier, interrupted attempt with the same details) and was continued.</summary>
     public bool ContinuedExistingDraft { get; init; }
+    /// <summary>The release privacy status HCG Store answered (or why it is unknown). Never blocks the upload.</summary>
+    public ReleasePrivacyOutcome? Privacy { get; init; }
     public bool AllVerified => Items.Count > 0 && Items.All(i => i.State is ShipItemState.Verified or ShipItemState.Skipped);
 }
 
@@ -52,8 +54,11 @@ public sealed class ShipToStoreService(HcgStoreClient client, FeatureAccessServi
     }
 
     /// <param name="existingReleaseId">Continue this draft (Retry after a failure) instead of creating a new release.</param>
+    /// <param name="privacyManifest">The release's hcg.privacy-manifest v1 (from store-submission.json, or with the declaration
+    /// version the person typed); built from the files' detected facts when null. Posted after the release is created; a
+    /// continued draft only reads its privacy status, so files added later never replace the release's manifest.</param>
     public async Task<ShipResult> ShipAsync(StoreReleaseRequest request, IReadOnlyList<StoreArtifactCandidate> files, string? existingReleaseId,
-        IProgress<ShipItemProgress>? progress, CancellationToken ct)
+        IProgress<ShipItemProgress>? progress, CancellationToken ct, System.Text.Json.Nodes.JsonObject? privacyManifest = null)
     {
         if (files.Count == 0) throw new InvalidOperationException("Add at least one file.");
         // The staff publishing permission is asked again now, from the same HCG Store (UI and command line alike).
@@ -78,6 +83,11 @@ public sealed class ShipToStoreService(HcgStoreClient client, FeatureAccessServi
             }
         }
         if (release.Status != "draft") throw new HcgStoreException("release_locked", $"Release {release.Version} ({release.Build}) is {release.Status}; files can be added only to a draft.", 409);
+        // Release privacy gate (HCG Store Privacy Centre contract §3): after releases.create, the detected facts go to the
+        // Store, which answers the release privacy status. It never blocks or approves anything here.
+        var privacy = existingReleaseId is null
+            ? await ReleasePrivacyOutcome.PostAsync(client, release.Id, privacyManifest ?? PrivacyManifest.Build(files, null), release.Revision, ct).ConfigureAwait(false)
+            : null;
         var items = new List<ShipItemProgress>();
         foreach (var f in files)
         {
@@ -154,7 +164,13 @@ public sealed class ShipToStoreService(HcgStoreClient client, FeatureAccessServi
                 items.Add(failed); Report(failed);
             }
         }
-        return new ShipResult(await client.ReleaseAsync(release.Id, ct).ConfigureAwait(false), items) { ContinuedExistingDraft = release.Reused == true || existingReleaseId is not null };
+        // The status as it stands with the files uploaded (its platforms come from them); the POST's answer stays if this fails.
+        if (privacy is null or { State: ReleasePrivacyState.Reported })
+        {
+            var now = await ReleasePrivacyOutcome.GetAsync(client, release.Id, ct).ConfigureAwait(false);
+            if (privacy is null || now.State == ReleasePrivacyState.Reported) privacy = now;
+        }
+        return new ShipResult(await client.ReleaseAsync(release.Id, ct).ConfigureAwait(false), items) { ContinuedExistingDraft = release.Reused == true || existingReleaseId is not null, Privacy = privacy };
     }
 
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(2);

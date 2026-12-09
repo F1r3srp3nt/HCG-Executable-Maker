@@ -23,7 +23,7 @@ namespace HCG.ExecutableMaker.App;
 ///     [--exe Product.exe] [--assembly-name Product] [--icon icon.png] [--description "…"] [--install-folder "Product"]
 ///     [--formats installer,zip,folder] [--out DIR] [--dist DIR] [--dist-name "{name}-{version}-{rid}"]
 ///     [--build-number N] [--product-key key] [--edition id] [--built-with ".NET SDK 10.0.100"] [--provider github-actions] [--run-id N]
-///     [--store-product id [--store-edition id] [--channel beta|stable] [--distribution free|paid|…] [--note "…"]…]   → store-submission.json
+///     [--store-product id [--store-edition id] [--channel beta|stable] [--distribution free|paid|…] [--note "…"]… [--privacy-declaration-version 1.0]]   → store-submission.json (with the privacy manifest)
 ///     [--authenticode-thumbprint SHA1 --timestamp-url URL --approve-signing]   (Windows; signs the program and the Setup.exe)
 /// HCGExecutableMaker --windows-signing-doctor &lt;file.exe|portable.zip|folder&gt;
 /// HCGExecutableMaker --authenticode-sign &lt;file.exe&gt; --thumbprint SHA1 --timestamp-url URL --approve &lt;SHA-256 of the file&gt;
@@ -270,7 +270,7 @@ internal static class WindowsPackagingCommand
                 Channel = Arg("--channel") ?? id.Store?.Channel ?? (version.Contains('-') ? "beta" : "stable"), ReleaseNotes = notes.Count > 0 ? notes : id.Store?.ReleaseNotes ?? [],
                 Distribution = Arg("--distribution") ?? id.Store?.Distribution ?? "paid", Eligibility = "private",
             };
-            var manifest = StoreSubmission.CreateAsync(release, shipFiles, runner).GetAwaiter().GetResult();
+            var manifest = StoreSubmission.CreateAsync(release, shipFiles, runner, privacyDeclarationVersion: Arg("--privacy-declaration-version")).GetAwaiter().GetResult();
             var at = Path.Combine(Path.GetDirectoryName(shipFiles[0])!, StoreSubmission.FileName);
             File.WriteAllText(at, StoreSubmission.Serialize(manifest));
             Console.WriteLine($"Store submission manifest: {at} (a PRIVATE draft when shipped with --ship-to-store --manifest; nothing was sent)");

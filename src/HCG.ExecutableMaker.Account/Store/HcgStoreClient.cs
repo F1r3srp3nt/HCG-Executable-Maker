@@ -149,6 +149,17 @@ public sealed class HcgStoreClient(HttpClient http, Uri storeOrigin, Func<Cancel
         SendAsync<StoreArtifactResult>(HttpMethod.Post, $"api/v1/publishing/artifacts/{Uri.EscapeDataString(artifactId)}/passport", passport, ct);
     /// <summary>Release Manager: every release of every product this account may submit or approve, with its stage.</summary>
     public Task<StoreReleaseManager> ReleaseManagerAsync(CancellationToken ct = default) => SendAsync<StoreReleaseManager>(HttpMethod.Get, "api/v1/publishing/manager", null, ct);
+    /// <summary>
+    /// Release privacy gate (Privacy Centre contract, section 2): records the release's <c>hcg.privacy-manifest</c> v1 (what
+    /// Executable Maker detected in the files, origin "automated"; append-only in HCG Store) and returns the release privacy
+    /// status. It never approves anything and never sets a declaration's content or status. A Store without the endpoint
+    /// answers 404.
+    /// </summary>
+    public Task<StoreReleasePrivacy> PostPrivacyManifestAsync(string releaseId, System.Text.Json.Nodes.JsonObject manifest, long? revision, CancellationToken ct = default) =>
+        SendAsync<StoreReleasePrivacy>(HttpMethod.Post, $"api/v1/publishing/releases/{Uri.EscapeDataString(releaseId)}/privacy-manifest", manifest, ct, ifMatch: revision);
+    /// <summary>The release privacy status (<c>GET …/releases/:id/privacy</c>); 404 from a Store without privacy declarations.</summary>
+    public Task<StoreReleasePrivacy> ReleasePrivacyAsync(string releaseId, CancellationToken ct = default) =>
+        SendAsync<StoreReleasePrivacy>(HttpMethod.Get, $"api/v1/publishing/releases/{Uri.EscapeDataString(releaseId)}/privacy", null, ct);
     public Task<StoreDownloadUrl> DownloadUrlAsync(string artifactId, CancellationToken ct = default) => SendAsync<StoreDownloadUrl>(HttpMethod.Post, $"api/v1/publishing/artifacts/{Uri.EscapeDataString(artifactId)}/download-url", new { }, ct);
 
     /// <summary>
@@ -715,6 +726,42 @@ public sealed record StoreManagedRelease
     public string? Availability { get; init; }
     public IReadOnlyList<StoreReleaseTarget> Targets { get; init; } = [];
 }
+/// <summary>
+/// HCG Store's release privacy status, exactly as the Store states it (Privacy Centre contract, section 2). Executable Maker
+/// only shows it: coverage, renewed review and the gate are HCG Store's decisions, and approval is a person's.
+/// </summary>
+public sealed record StoreReleasePrivacy
+{
+    public string? ReleaseId { get; init; }
+    public string? ProductId { get; init; }
+    public string? Version { get; init; }
+    public IReadOnlyList<string> Platforms { get; init; } = [];
+    public string? Channel { get; init; }
+    /// <summary>enforce · report.</summary>
+    public string? Gate { get; init; }
+    /// <summary>True when the release asks for public eligibility.</summary>
+    public bool Required { get; init; }
+    /// <summary>The approved declaration that covers the release, or null.</summary>
+    public StorePrivacyDeclarationRef? Declaration { get; init; }
+    public bool Covered { get; init; }
+    public IReadOnlyList<string> CoverageReasons { get; init; } = [];
+    public StorePrivacyManifestReceipt? Manifest { get; init; }
+    public StorePrivacyChanges? Changes { get; init; }
+    public bool ReviewRequired { get; init; }
+    public IReadOnlyList<string> Reasons { get; init; } = [];
+    public bool Approvable { get; init; }
+}
+public sealed record StorePrivacyDeclarationRef(string? Id, string? DeclarationVersion, string? Status, string? ContentSha256);
+public sealed record StorePrivacyManifestReceipt(bool Received, long? At, StorePrivacyGeneratedBy? GeneratedBy);
+public sealed record StorePrivacyGeneratedBy(string? Tool, string? Version, string? Origin);
+public sealed record StorePrivacyChanges
+{
+    public IReadOnlyList<StorePrivacyChange> Added { get; init; } = [];
+    public IReadOnlyList<StorePrivacyChange> Removed { get; init; } = [];
+}
+/// <summary><see cref="Kind"/>: permissions · networkHosts · dependencies.</summary>
+public sealed record StorePrivacyChange(string Kind, string Value);
+
 internal sealed record StoreChunkResult(long Received, long Size);
 
 public static class StoreOrigin

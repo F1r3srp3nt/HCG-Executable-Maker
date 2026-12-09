@@ -35,6 +35,8 @@ public sealed record StoreArtifactCandidate
     public IosBundleFacts? Ios { get; init; }
     /// <summary>Build provenance from a release passport of these exact bytes (or none, with the reason).</summary>
     public StoreProvenance.Result? Provenance { get; init; }
+    /// <summary>Permissions, network hosts and dependency names read from the file for the privacy manifest (null: not examined).</summary>
+    public PrivacyFacts? Privacy { get; init; }
     public bool IsSupported => Platform is not null && Format is not null && Problems.Count == 0;
     public string Label => Platform is null ? (Kind == "simulator-build" ? "iOS Simulator build — not accepted" : "Not supported") : $"{StoreArtifacts.PlatformName(Platform)} · {Format}";
     public string KindName => StoreArtifacts.KindName(Kind);
@@ -287,8 +289,9 @@ public static class StoreArtifacts
         if (kind == "simulator-build") (platform, format) = (null, null);
         var provenance = c.Sha256.Length == 64 ? StoreProvenance.ForFile(path, c.Sha256, c.SizeBytes) : null;
         if (platform == "windows" && format == "exe" && arch.Count == 0 && provenance?.Architecture is { Length: > 0 } stated) arch = [stated];
+        var privacy = platform is not null && format is not null && problems.Count == 0 ? PrivacyDetection.Detect(path, platform, format) : null;
         return c with { Platform = platform, Format = format, Architectures = arch, MinimumOs = minOs, Package = package, Problems = problems, Notes = notes, Kind = kind, SignatureStructure = structure, Ios = ios,
-            Provenance = provenance };
+            Provenance = provenance, Privacy = privacy };
     }
 
     /// <summary>What HCG Store accepts, and what to do instead, for a file type it does not.</summary>

@@ -2,6 +2,39 @@
 
 All notable changes to HCG Executable Maker. Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased] — Ship to Store: privacy manifest for HCG Store's release privacy gate
+
+### Added
+- **Privacy manifest** (`hcg.privacy-manifest` v1, HCG Store Privacy Centre contract §3). It holds what Executable Maker
+  detects in the shipped files, marked `origin: "automated"`. It never describes the product's privacy in prose or
+  classifies a privacy topic. Detectors:
+  - `.ipa` and macOS app ZIPs:
+    - permissions: Info.plist usage-description keys and the main executable's code-signature entitlements, read from
+      the Mach-O on any OS;
+    - network hosts: App Transport Security exception domains only;
+    - dependencies: embedded frameworks and libraries, and NuGet packages from a `.deps.json`.
+  - `.msix`: capabilities and package dependencies.
+  - Windows ZIP: NuGet packages from `.deps.json`.
+  - `.deb`: `Pre-Depends` and `Depends`.
+
+  A list that is not detected is left out ("not detected", never "none"). See docs/SHIP-TO-STORE.md.
+- `store-submission.json` has an optional `privacy` member. Manifests without it still load.
+  `--windows-package … --store-product` takes `--privacy-declaration-version`.
+- **Ship to Store** (page and `--ship-to-store`, including `--manifest`) posts the manifest after the draft is created
+  (`POST …/releases/:id/privacy-manifest`). It shows HCG Store's release privacy status:
+  - whether a declaration covers the release;
+  - whether renewed review is required, with each reason and each added permission, host or dependency;
+  - the gate;
+  - that a person approves declarations in HCG Store.
+
+  An older Store (404) gives "privacy status unknown: this Store does not support privacy declarations yet", and the
+  upload continues. The page takes an optional declaration version; the command line takes
+  `--privacy-declaration-version`. The `--json-receipt` includes the privacy status.
+- The status of an existing release (`GET …/releases/:id/privacy`): under Release history for the selected release, and
+  `--ship-to-store --store-privacy --release <id>`.
+- Executable Maker never approves a privacy declaration, never sets its content or status, and never blocks an upload on
+  the privacy status.
+
 ## [Unreleased] — Build routes for repositories with a macOS app and an iPhone app
 
 ### Fixed

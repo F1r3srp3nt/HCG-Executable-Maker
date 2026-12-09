@@ -97,7 +97,10 @@ HCGExecutableMaker --ship-to-store --store-compare --product <id> --release-vers
 HCGExecutableMaker --ship-to-store --store-request disable|restore|supersede|make-current --release <id> --reason "…" --confirm <version>
 HCGExecutableMaker --ship-to-store --release <id> --withdraw "reason"
 HCGExecutableMaker --ship-to-store --store-status [--sign-in] [--store <url>] [--diagnostics-out diagnostics.txt]
+HCGExecutableMaker --ship-to-store --store-privacy --release <id>          # the release privacy status (read only)
 ```
+
+Every upload also takes `[--privacy-declaration-version 1.0]` (see [Privacy manifest](#privacy-manifest-and-the-release-privacy-gate)).
 
 `--store-status` prints the ten connection checks below (exit 0 ready to upload private drafts, 5 not ready,
 4 unreachable). Before an upload the command prints the version comparison and refuses a version HCG Store would
@@ -140,6 +143,58 @@ TEST mode with the mock HCG Connect provider (nothing real is contacted):
   listed as not offered), labelled unsigned; sign-in with HCG Connect; upload to a DRAFT with its review link; shipping
   again continues the same draft. Then an approver opens the draft in HCG Store in a browser session and presses
   *Download to review*: the bytes' SHA-256 equals the build's. A customer gets 404 for the draft, anonymous 401.
+
+## Privacy manifest and the release privacy gate
+
+HCG Store keeps each product's privacy declaration (`hcg.privacy-declaration` v1). People write, review and approve it
+in HCG Store. Before a public release is approved, the Store checks it against the release
+(`web-hcg-store/docs/privacy/CONTRACTS.md` in `F1r3srp3nt/store`, sections 2 and 3). Executable Maker's part:
+
+1. **Detection.** Executable Maker records what it detects in the files it ships. It reads declarations only and never
+   runs anything:
+
+   | File | Permissions | Network hosts | Dependencies |
+   |---|---|---|---|
+   | `.ipa`, macOS app `.zip` | Info.plist `NS…UsageDescription` keys, plus the main executable's code-signature entitlements (read from the Mach-O on any OS; identity keys such as `application-identifier`, `team-identifier` and `get-task-allow`, and entitlements set to false, are left out) | Only App Transport Security exception domains | Frameworks and `.dylib` files embedded in the bundle (not the Swift runtime), and NuGet packages in a `.deps.json` |
+   | `.msix` | `AppxManifest.xml` capabilities | not detected | Package dependencies |
+   | Windows `.zip` | not detected | not detected | NuGet packages in the app's `.deps.json` |
+   | `.deb` | not detected | not detected | `Pre-Depends` and `Depends` |
+   | `.exe`, `.msi`, `.dmg`, `.pkg`, `.rpm`, `.AppImage` | not detected | not detected | not detected |
+
+   - An absent list means "not detected", never "none".
+   - Host and dependency lists appear only when something was found. Statically linked libraries and hosts the code
+     contacts are not visible in the files.
+   - Android packages are not detected: HCG Store does not accept `.apk` or `.aab` files.
+   - Lockfiles in the build folder are not read: Ship to Store receives files, not the build's source.
+   - The manifest's `notes` say, per file, what was read and what was not.
+2. **`hcg.privacy-manifest` v1** has these members:
+   - `generatedBy {tool: "HCG Executable Maker", version, origin: "automated"}`;
+   - the optional `declarationVersion` (`major.minor`), which you may type: the declaration you believe covers this build;
+   - `detected`;
+   - `notes`.
+
+   It is facts only. It never describes the product's privacy in prose and never classifies a privacy topic.
+   `store-submission.json` carries it as the optional `privacy` member. Older readers ignore it, and `--manifest`
+   accepts manifests with or without it. Without it, the manifest is built from the files, which are checked to be
+   unchanged.
+3. **After `releases.create`**, Executable Maker posts the manifest to
+   `POST /api/v1/publishing/releases/:id/privacy-manifest` (with `If-Match` when the release states its revision). A
+   continued draft (Retry, Add to Listed Product) only reads the status, so a partial file list never replaces the
+   release's manifest. After the upload, the status is read again (`GET …/releases/:id/privacy`) and shown on the page
+   and the command line:
+   - whether an approved declaration covers the release, and why not;
+   - whether renewed review is required, with each reason and each added permission, host or dependency;
+   - the gate (enforce or report);
+   - that a person approves declarations in HCG Store.
+4. **An older Store** answers 404: "privacy status unknown: this Store does not support privacy declarations yet", and
+   the upload continues. Any other refusal is shown as "not recorded". An answer that does not name the release counts as
+   unknown. Nothing is blocked by Executable Maker, and nothing is shown as approved that the Store did not say.
+5. **No approval.** Executable Maker never approves a declaration and never sets its content or status. It calls no
+   `/api/v1/privacy/*` endpoint.
+
+The status of an existing release is shown under **Release history** when a release is selected, and by
+`--store-privacy --release <id>`. `--windows-package … --store-product …` takes `--privacy-declaration-version` for the
+`store-submission.json` it writes.
 
 ## Distribution Studio
 
