@@ -19,6 +19,7 @@ public static partial class PrivacyManifest
     public const string Format = "hcg.privacy-manifest";
     public const int FormatVersion = 1;
     public const string Tool = "HCG Executable Maker";
+    private const int MaxNotes = 40, MaxNoteLength = 500;
 
     // HCG Store's inventory limits (hcg.privacy-declaration v1): entries per list and characters per entry.
     private static readonly IReadOnlyDictionary<string, (int Count, int Length)> Limits = new Dictionary<string, (int, int)>
@@ -70,7 +71,9 @@ public static partial class PrivacyManifest
         };
         if (declarationVersion is { } dv && dv.Trim().Length > 0) manifest["declarationVersion"] = dv.Trim();
         manifest["detected"] = detected;
-        manifest["notes"] = new JsonArray(notes.Select(n => (JsonNode?)n).ToArray());
+        // Bounded like HCG Store's other privacy fields (at most 40 notes of 500 characters); nothing is dropped silently.
+        if (notes.Count > MaxNotes) notes = [.. notes.Take(MaxNotes - 1), $"{notes.Count - (MaxNotes - 1)} more notes are not listed"];
+        manifest["notes"] = new JsonArray(notes.Select(n => (JsonNode?)(n.Length <= MaxNoteLength ? n : n[..(MaxNoteLength - 1)] + "…")).ToArray());
         return manifest;
     }
 
@@ -147,7 +150,7 @@ public sealed record ReleasePrivacyOutcome(ReleasePrivacyState State, StoreRelea
     public static async Task<ReleasePrivacyOutcome> PostAsync(HcgStoreClient client, string releaseId, JsonObject manifest, long? revision, CancellationToken ct)
     {
         try { return Checked(releaseId, await client.PostPrivacyManifestAsync(releaseId, manifest, revision, ct).ConfigureAwait(false)); }
-        catch (HcgStoreException ex) when (ex.Status == 404) { return new(ReleasePrivacyState.Unsupported, null, null); }
+        catch (HcgStoreException ex) when (IsMissingEndpoint(ex)) { return new(ReleasePrivacyState.Unsupported, null, null); }
         catch (HcgStoreException ex) { return new(ReleasePrivacyState.Failed, null, $"HCG Store did not record the privacy manifest: {ex.Message} ({ex.Code}, HTTP {ex.Status})."); }
     }
 
@@ -155,9 +158,15 @@ public sealed record ReleasePrivacyOutcome(ReleasePrivacyState State, StoreRelea
     public static async Task<ReleasePrivacyOutcome> GetAsync(HcgStoreClient client, string releaseId, CancellationToken ct)
     {
         try { return Checked(releaseId, await client.ReleasePrivacyAsync(releaseId, ct).ConfigureAwait(false)); }
-        catch (HcgStoreException ex) when (ex.Status == 404) { return new(ReleasePrivacyState.Unsupported, null, null); }
+        catch (HcgStoreException ex) when (IsMissingEndpoint(ex)) { return new(ReleasePrivacyState.Unsupported, null, null); }
         catch (HcgStoreException ex) { return new(ReleasePrivacyState.Failed, null, $"The privacy status could not be read: {ex.Message} ({ex.Code}, HTTP {ex.Status})."); }
     }
+
+    /// <summary>
+    /// 404 from a Store without the endpoint. A Store that has it answers an unknown release with 404 <c>unknown_release</c>:
+    /// that is a problem with the release, not a missing feature, so it is not reported as "unsupported".
+    /// </summary>
+    public static bool IsMissingEndpoint(HcgStoreException ex) => ex.Status == 404 && ex.Code != "unknown_release";
 
     /// <summary>An answer that does not name this release is not a privacy status: nothing is assumed from it.</summary>
     private static ReleasePrivacyOutcome Checked(string releaseId, StoreReleasePrivacy status) =>

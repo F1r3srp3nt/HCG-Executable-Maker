@@ -166,6 +166,15 @@ public sealed class PrivacyManifestTests : IDisposable
         Assert.Null(over["detected"]!["permissions"]);
         Assert.Contains(over["notes"]!.AsArray(), n => ((string)n!).Contains("more than the 100", StringComparison.Ordinal));
 
+        var crowded = PrivacyManifest.Build(Enumerable.Range(0, 30).Select(i => F($"f{i}.zip", new(null, null, null, ["one " + new string('x', 600), "two"]))).ToList(), null);
+        var bounded = crowded["notes"]!.AsArray().Select(n => (string)n!).ToList();
+        Assert.Equal(40, bounded.Count);
+        Assert.Equal("21 more notes are not listed", bounded[^1]);
+        Assert.All(bounded, n => Assert.InRange(n.Length, 1, 500));
+
+        Assert.True(ReleasePrivacyOutcome.IsMissingEndpoint(new HcgStoreException("not_found", "Not found.", 404)));
+        Assert.False(ReleasePrivacyOutcome.IsMissingEndpoint(new HcgStoreException("unknown_release", "Unknown release.", 404)));
+
         Assert.Throws<InvalidOperationException>(() => PrivacyManifest.Build([a], "v1"));
         Assert.Null(PrivacyManifest.DeclarationVersionProblem(""));
         Assert.NotNull(PrivacyManifest.DeclarationVersionProblem("1.0.0"));

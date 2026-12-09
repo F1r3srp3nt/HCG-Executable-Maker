@@ -166,7 +166,7 @@ in HCG Store. Before a public release is approved, the Store checks it against t
      contacts are not visible in the files.
    - Android packages are not detected: HCG Store does not accept `.apk` or `.aab` files.
    - Lockfiles in the build folder are not read: Ship to Store receives files, not the build's source.
-   - The manifest's `notes` say, per file, what was read and what was not.
+   - The manifest's `notes` say, per file, what was read and what was not (at most 40 notes of 500 characters).
 2. **`hcg.privacy-manifest` v1** has these members:
    - `generatedBy {tool: "HCG Executable Maker", version, origin: "automated"}`;
    - the optional `declarationVersion` (`major.minor`), which you may type: the declaration you believe covers this build;
@@ -187,8 +187,8 @@ in HCG Store. Before a public release is approved, the Store checks it against t
    - the gate (enforce or report);
    - that a person approves declarations in HCG Store.
 4. **An older Store** answers 404: "privacy status unknown: this Store does not support privacy declarations yet", and
-   the upload continues. Any other refusal is shown as "not recorded". An answer that does not name the release counts as
-   unknown. Nothing is blocked by Executable Maker, and nothing is shown as approved that the Store did not say.
+   the upload continues. Any other refusal is shown as "not recorded", including 404 `unknown_release` from a Store that
+   has the endpoint. An answer that does not name the release counts as unknown. Nothing is blocked by Executable Maker, and nothing is shown as approved that the Store did not say.
 5. **No approval.** Executable Maker never approves a declaration and never sets its content or status. It calls no
    `/api/v1/privacy/*` endpoint.
 
