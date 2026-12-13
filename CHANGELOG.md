@@ -5,6 +5,10 @@ All notable changes to HCG Executable Maker. Format based on [Keep a Changelog](
 ## [Unreleased] — Build routes for repositories with a macOS app and an iPhone app
 
 ### Fixed
+- `tools/mac/verify-lifeos-macos-route.sh` no longer launches HCG LifeOS. A Release candidate opened from a build
+  folder runs as `com.hakmicapitalgroup.lifeos.release`, in the installed HCG LifeOS's data container. The script now
+  builds, inspects and backs up, and opens neither edition. `docs/MACOS-XCODE.md` states the
+  launch rule.
 - **A macOS Xcode app's local Swift package at `..`** (the repository root) was not found, because `App/../Package.swift`
   was never normalised. The root package was then reported as a competing "Swift (macOS)" project. When no iPhone app
   was present, it also made the Swift package flow lead instead of the macOS app. Local package paths are now resolved

@@ -13,8 +13,9 @@
 #      name, bundle ID and architecture. Nothing is installed, copied to /Applications, notarized or published.
 #   4. Your data: lists both editions' sandbox containers (~/Library/Containers/<bundle ID>) and copies each one that
 #      exists into the validation folder before anything is opened.
-#   5. Launch: only HCG LifeOS (com.hakmicapitalgroup.lifeos.release), and only after you type "yes". The Founder Beta
-#      build (com.hakmicapitalgroup.lifeos, your Founder Beta profile) is never opened by this script.
+#   5. Nothing is launched. A Release candidate (com.hakmicapitalgroup.lifeos.release) opened from a build folder would
+#      run in the installed HCG LifeOS's data container, so this script never opens it; neither is the Founder Beta
+#      (com.hakmicapitalgroup.lifeos) opened. Launch qualification follows the HCG LifeOS repository's own procedure.
 set -uo pipefail
 
 REPO="${1:-}"
@@ -86,47 +87,25 @@ echo "Founder Beta build (not opened by this script): ${FOUNDER_APP:-none}"
 
 # 4. Your data: each edition has its own sandbox container; copy any that exist before anything is opened.
 echo "== Your LifeOS data (sandbox containers, one per bundle ID)"
-BACKUP_OK=1
 for id in "$RELEASE_ID" "$FOUNDER_ID"; do
   c="$HOME/Library/Containers/$id"
   if [ -d "$c" ]; then
     store="$c/Data/Library/Application Support/HCG LifeOS/lifeos.json"
     echo "  $id: $c$( [ -f "$store" ] && echo " · lifeos.json $(stat -f '%z bytes, modified %Sm' "$store")")"
     if ditto "$c" "$OUT/container-backup/$id" 2>/dev/null; then ok "copied to $OUT/container-backup/$id"
-    else bad "could not copy $c (macOS may need Terminal to have Full Disk Access)"; [ "$id" = "$RELEASE_ID" ] && BACKUP_OK=0; fi
+    else bad "could not copy $c (macOS may need Terminal to have Full Disk Access)"; fi
   else
     echo "  $id: no container yet (that edition has not been run on this Mac)"
   fi
 done
 echo "  Any LifeOS running now:"; pgrep -fl "LifeOS.app/Contents/MacOS/" || echo "  (none)"
 
-# 5. Launch HCG LifeOS only, after confirmation.
-if [ -n "$RELEASE_APP" ] && [ "$(uname -m)" = arm64 ]; then
-  if pgrep -f "HCG LifeOS.app/Contents/MacOS/" >/dev/null; then
-    echo "HCG LifeOS is already running: quit it first (opening now would bring the running copy forward, not this build). Not launched."
-  elif [ "$BACKUP_OK" -ne 1 ]; then
-    echo "Its container could not be backed up: not launched."
-  else
-    echo
-    echo "Open $RELEASE_APP ?"
-    echo "It runs as $RELEASE_ID and uses that bundle ID's container$( [ -d "$HOME/Library/Containers/$RELEASE_ID" ] && echo " — your existing HCG LifeOS data, backed up above" || echo " — new and empty"). Your Founder Beta ($FOUNDER_ID) is not used."
-    read -r -p 'Type yes to launch: ' answer < /dev/tty
-    if [ "$answer" = yes ]; then
-      open -n "$RELEASE_APP"
-      sleep 12
-      pid="$(pgrep -f "$RELEASE_APP/Contents/MacOS/" | head -1)"
-      if [ -n "$pid" ]; then
-        ok "HCG LifeOS is running (pid $pid, $(ps -o %cpu=,rss= -p "$pid" | awk '{print $2/1024 " MB"}'))"
-        wins="$(osascript -e "tell application \"System Events\" to count windows of (first process whose unix id is $pid)" 2>/dev/null || echo "?")"
-        echo "   windows: $wins (\"?\" when Terminal has no Accessibility permission; look at the screen)"
-      else
-        bad "HCG LifeOS did not stay running — see Console.app, or: log show --last 2m --predicate 'process == \"HCG LifeOS\"'"
-      fi
-    else
-      echo "Not launched."
-    fi
-  fi
-fi
+# 5. Not launched. A Release candidate opened from a build folder runs as com.hakmicapitalgroup.lifeos.release, in the
+#    same container as an installed HCG LifeOS, so it would read and migrate that data. This script opens neither edition.
+echo "== Launch: not done by this script"
+echo "  Built (not opened): HCG LifeOS ${RELEASE_APP:-none} · Founder Beta ${FOUNDER_APP:-none}"
+[ -d "$HOME/Library/Containers/$RELEASE_ID" ] && echo "  $RELEASE_ID has a container on this Mac: opening this build would use that data."
+echo "  Launch qualification follows the HCG LifeOS repository's own procedure."
 
 echo
 [ "$FAILED" -eq 0 ] && echo "ALL CHECKS PASSED" || echo "$FAILED CHECK(S) FAILED"

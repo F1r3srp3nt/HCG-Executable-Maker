@@ -98,6 +98,14 @@ a target under **Project to build** selects its scheme. Each target is listed wi
 The two editions have different bundle IDs and therefore separate sandbox containers
 (`~/Library/Containers/<bundle ID>`). Building never opens or changes either one.
 
+**Never launch a Release candidate from a build folder on the founder's Mac.** It runs as
+`com.hakmicapitalgroup.lifeos.release`, in the same container as the installed HCG LifeOS, and would open (and may
+migrate) that data. `tools/mac/verify-lifeos-macos-route.sh` builds and inspects both editions, backs up their
+containers, and opens neither. Launch qualification follows the HCG LifeOS repository's own procedure.
+
+A build of HCG LifeOS for sale is qualified with the HCG LifeOS repository's own release check, after notarization
+and stapling. Maker does not run that check yet, and notarization needs the founder's explicit approval.
+
 ## Signing, quarantine and identity
 
 - The app keeps the signature Xcode applied with the project's own settings. MotionWallpaper is **ad hoc** signed
